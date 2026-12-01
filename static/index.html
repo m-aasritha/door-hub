@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Door Hub – Food Delivery</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚪</text></svg>">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/">🚪 Door Hub</a>
+  <form id="search-form" class="search" role="search">
+    <input id="address" placeholder="Benz Circle, Vijayawada" aria-label="Delivery address" autocomplete="off" list="recent-searches" enterkeyhint="search">
+    <datalist id="recent-searches"></datalist>
+    <button type="submit" id="search-btn">Search</button>
+  </form>
+  <button id="locate-btn" class="ghost" type="button" aria-label="Use current location">📍 <span>Use Current Location</span></button>
+  <button id="orders-btn" class="ghost" type="button" aria-label="Your orders">🧾 <span>Orders</span><b id="orders-badge" hidden>0</b></button>
+  <div id="auth-area"></div>
+</header>
+
+<main>
+  <p id="notice" class="notice" role="status" hidden></p>
+  <section class="toolbar" aria-label="Filters">
+    <div class="filters" id="filters" role="tablist" aria-label="Filter restaurants"></div>
+    <div class="tools">
+      <input id="q" type="search" placeholder="Filter by name or cuisine" aria-label="Filter by name or cuisine" autocomplete="off">
+      <label>Sort <select id="sort"><option value="distance">Nearest</option><option value="rating">Top rated</option><option value="eta">Fastest</option></select></label>
+      <label>Within <select id="radius"><option value="1000">1 km</option><option value="3000">3 km</option><option value="5000">5 km</option><option value="10000">10 km</option></select></label>
+    </div>
+  </section>
+  <h2 id="list-title">Restaurants near you</h2>
+  <div id="restaurants" class="grid" aria-live="polite"></div>
+  <footer id="credits" class="credits"></footer>
+</main>
+
+<div id="scrim" hidden></div>
+<aside id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" aria-hidden="true">
+  <div class="drawer-head"><h2 id="drawer-title"></h2><button id="drawer-close" class="icon" aria-label="Close">✕</button></div>
+  <div id="drawer-body"></div>
+  <div id="drawer-foot" hidden></div>
+</aside>
+
+<dialog id="auth-dialog">
+  <form id="auth-form">
+    <h3 id="auth-title">Log in</h3>
+    <input name="name" placeholder="Name" hidden autocomplete="name">
+    <input name="email" type="email" placeholder="Email" required autocomplete="email">
+    <input name="password" type="password" placeholder="Password (6+ chars)" required minlength="6" autocomplete="current-password">
+    <p id="auth-error" class="error" role="alert"></p>
+    <div class="row"><button type="submit">Continue</button>
+    <button type="button" id="auth-switch" class="ghost">Need an account?</button>
+    <button type="button" id="auth-cancel" class="ghost">Cancel</button></div>
+  </form>
+</dialog>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,792 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Door Hub – Demo</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚪</text></svg>">
+<style>
+:root{--bg:#faf7f2;--card:#fff;--ink:#222;--mute:#777;--brand:#e8590c;--line:#e8e2d8;--veg:#1b8a3a;--nonveg:#c0392b;--hdr:60px}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink)}
+h2{font-size:1.1rem;margin:.6rem 0} h3{margin-top:0}
+button{padding:9px 14px;border:0;border-radius:8px;background:var(--brand);color:#fff;font-size:.92rem;cursor:pointer;white-space:nowrap}
+button:disabled{opacity:.6;cursor:default}
+button.ghost{background:transparent;color:var(--brand);border:1px solid var(--brand)}
+button.small{padding:4px 10px}
+button.icon{background:transparent;color:var(--ink);font-size:1.1rem;padding:4px 8px}
+input{padding:9px 10px;border:1px solid var(--line);border-radius:8px;font-size:1rem;width:100%}
+/* header */
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:10px;padding:10px 16px;background:var(--card);border-bottom:1px solid var(--line);min-height:var(--hdr)}
+.brand{font-weight:700;font-size:1.25rem;color:var(--brand);text-decoration:none;white-space:nowrap}
+.search{display:flex;gap:6px;flex:1;min-width:0}
+#auth-area{display:flex;gap:8px;align-items:center;white-space:nowrap}
+#orders-btn{position:relative}
+#orders-badge{background:var(--brand);color:#fff;border-radius:10px;padding:0 6px;font-size:.72rem;margin-left:4px}
+@media(max-width:820px){
+  .topbar{flex-wrap:wrap}.search{order:5;flex-basis:100%}
+  #locate-btn span,#orders-btn span{display:none}
+  .brand{flex:1}
+}
+main{max-width:1180px;margin:0 auto;padding:14px 16px 40px}
+/* filters */
+.filters{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;scrollbar-width:thin}
+.chip{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:20px;padding:7px 14px}
+.chip[aria-selected=true]{background:var(--brand);color:#fff;border-color:var(--brand)}
+/* grid: 1 col mobile, 2 tablet, 3 desktop */
+.grid{display:grid;grid-template-columns:1fr;gap:16px}
+@media(min-width:640px){.grid{grid-template-columns:repeat(2,1fr)}}
+@media(min-width:1000px){.grid{grid-template-columns:repeat(3,1fr)}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;cursor:pointer;text-align:left;padding:0;color:inherit;display:block;width:100%}
+.card:hover,.card:focus-visible{box-shadow:0 6px 18px #0002;outline:none}
+.card .img{height:130px;background:linear-gradient(135deg,#ffd8a8,#ffa94d) center/cover;display:flex;align-items:center;justify-content:center;font-size:2.6rem;position:relative}
+.card .eta{position:absolute;right:8px;bottom:8px;background:#fffd;border-radius:6px;padding:2px 8px;font-size:.8rem;font-weight:600;color:var(--ink)}
+.card .body{padding:10px 12px 12px;display:flex;flex-direction:column;gap:4px}
+.card .name{font-weight:650;font-size:1.02rem}
+.meta{color:var(--mute);font-size:.85rem}
+.tags{display:flex;gap:5px;flex-wrap:wrap}
+.tag{font-size:.72rem;background:#f3ede3;border-radius:10px;padding:2px 8px;color:#6b5b45}
+.badge{display:inline-block;font-size:.72rem;padding:2px 7px;border-radius:6px;background:#e6f4ea;color:var(--veg)}
+.badge.closed{background:#fde8e8;color:var(--nonveg)}
+.row{display:flex;gap:8px;flex-wrap:wrap}.between{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.notice{background:#fff4e0;border:1px solid #f1d29b;padding:9px 12px;border-radius:8px;margin:0 0 10px}
+.error{color:#b3261e;min-height:1em;margin:4px 0}
+.empty{color:var(--mute);padding:30px 0;text-align:center;grid-column:1/-1}
+/* drawer */
+#scrim{position:fixed;inset:0;background:#0006;z-index:29}
+#drawer{position:fixed;top:0;right:0;height:100dvh;width:min(440px,100vw);background:var(--card);z-index:30;display:flex;flex-direction:column;transform:translateX(100%);visibility:hidden;transition:transform .25s ease,visibility 0s .25s;box-shadow:-8px 0 24px #0003}
+#drawer.open{transform:none;visibility:visible;transition:transform .25s ease}
+.drawer-head{display:flex;justify-content:space-between;align-items:center;padding:8px 16px;border-bottom:1px solid var(--line)}
+.drawer-head h2{margin:0}
+#drawer-body{flex:1;overflow-y:auto;padding:12px 16px}
+#drawer-foot{border-top:1px solid var(--line);padding:12px 16px;background:#fffdf9}
+.item{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.item:last-child{border-bottom:0}
+.item .info{min-width:0;flex:1}.item>button,.item>.stepper{flex:none}.item .nm{font-weight:600;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.vn{display:inline-flex;width:15px;height:15px;border:2px solid var(--veg);align-items:center;justify-content:center;border-radius:3px;flex:none}
+.vn::after{content:"";width:7px;height:7px;border-radius:50%;background:var(--veg)}
+.vn.nv{border-color:var(--nonveg)}.vn.nv::after{background:var(--nonveg)}
+.vbadge{font-size:.68rem;padding:1px 6px;border-radius:5px;background:#e6f4ea;color:var(--veg)}
+.vbadge.nv{background:#fde8e8;color:var(--nonveg)}
+.stepper{flex:none;display:inline-flex;align-items:center;border:1px solid var(--brand);border-radius:8px;overflow:hidden}
+.stepper button{background:#fff;color:var(--brand);border-radius:0;padding:4px 11px;font-size:1rem}
+.stepper span{min-width:26px;text-align:center;font-weight:600}
+.sum{display:flex;justify-content:space-between;padding:2px 0;font-size:.95rem}
+.sum.total{font-weight:700;font-size:1.05rem;border-top:1px dashed var(--line);margin-top:4px;padding-top:6px}
+#drawer-foot button{width:100%;margin-top:8px;padding:12px;font-size:1rem}
+.cat{font-size:.8rem;text-transform:uppercase;letter-spacing:.05em;color:var(--mute);margin:12px 0 0}
+/* tracking */
+.steps{display:flex;gap:4px;margin:10px 0}
+.step{flex:1;text-align:center;font-size:.72rem;padding:8px 2px;border-radius:6px;background:#eee;color:var(--mute);transition:background .3s}
+.step.done{background:var(--brand);color:#fff}.step.cur{box-shadow:0 0 0 2px #fff,0 0 0 4px var(--brand)}
+.eta-big{font-size:1.5rem;font-weight:700;margin:4px 0}
+#map{height:300px;border-radius:10px;background:#eee;margin-top:10px;overflow:hidden}
+#map.fallback{height:auto;background:none}
+.pill{font-size:.72rem;padding:2px 8px;border-radius:10px;background:#eee}
+.pill.on_the_way,.pill.preparing{background:#fff1d6;color:#9a5b00}.pill.delivered{background:#e6f4ea;color:var(--veg)}
+dialog{border:0;border-radius:12px;padding:20px;width:min(360px,92vw)}
+dialog input{margin-bottom:8px}
+
+/* cover images with emoji/gradient fallback */
+.img{position:relative;overflow:hidden;background:linear-gradient(135deg,#ffd8a8,#ffa94d)}
+.img::before{content:attr(data-emoji);position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:2.6rem}
+.img img.cover{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+.card .img .eta{z-index:1}
+.img.hero{height:150px;border-radius:10px;margin-bottom:10px}
+.credits{margin-top:24px;font-size:.78rem;color:var(--mute);text-align:center}.credits a{color:var(--mute)}
+
+/* ===== audit pass: toolbar, states, tracker, mobile polish ===== */
+html{-webkit-text-size-adjust:100%}
+body.noscroll{overflow:hidden}
+:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+input,select{font:inherit}
+.hello{max-width:12ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:4px}
+.toolbar .filters{flex:1 1 360px;min-width:0;max-width:100%;align-items:center}
+.tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.tools input{width:230px;padding:7px 10px;font-size:.9rem}
+.tools label{display:flex;align-items:center;gap:6px;font-size:.85rem;color:var(--mute);white-space:nowrap}
+.tools select{padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:#fff;font-size:.9rem}
+.chip{white-space:nowrap}.chip i{font-style:normal;font-size:.72rem;opacity:.7;margin-left:3px}
+.chip:disabled{opacity:.4}
+.notice.warn{background:#fff0e0;border-color:#f0b878}
+/* cards: tidy wrapping on narrow screens */
+.card .name{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.card .meta{overflow-wrap:anywhere}
+.tag{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tag.veg{background:#e6f4ea;color:var(--veg)}
+.card .body{min-height:0}
+/* loading skeletons */
+.skeleton{pointer-events:none}.skeleton .img{background:#efe8dc}.skeleton .img::before{content:none}
+.sk{height:12px;border-radius:6px;background:linear-gradient(90deg,#efe8dc 25%,#f8f3ea 50%,#efe8dc 75%);background-size:200% 100%;animation:sh 1.2s infinite}
+.sk.l1{width:70%;height:16px}.sk.l2{width:45%}
+@keyframes sh{to{background-position:-200% 0}}
+@media(prefers-reduced-motion:reduce){.sk{animation:none}#drawer{transition:none!important}}
+/* empty / error panels */
+.empty-panel{grid-column:1/-1;text-align:center;padding:36px 16px;color:var(--mute)}
+.empty-panel .big{font-size:2.4rem}.empty-panel h3{color:var(--ink);margin:.4rem 0}.empty-panel p{margin:.2rem 0 1rem;overflow-wrap:anywhere}
+.empty-panel .row{justify-content:center}
+/* drawer content */
+#drawer{max-width:100vw}
+#drawer-body{overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+#drawer-foot{padding-bottom:calc(12px + env(safe-area-inset-bottom))}
+.drawer-head h2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;font-size:1rem}
+.sample{background:#f3f0ff;border:1px solid #dcd5ff;color:#4a3f8a;border-radius:8px;padding:7px 10px;font-size:.8rem;margin:10px 0}
+.item .nm{overflow-wrap:anywhere}
+.lines{list-style:none;padding:0;margin:6px 0}.lines li{display:flex;justify-content:space-between;gap:10px;font-size:.88rem;padding:2px 0}
+.lines li span:first-child{min-width:0;overflow-wrap:anywhere}.lines .fee{color:var(--mute)}
+.lines .sum.total{border-top:1px dashed var(--line);margin-top:4px;padding-top:6px;font-weight:700}
+.item.order{align-items:flex-start}
+/* tracker */
+.conn{font-size:.78rem;min-height:1.1em;margin-bottom:2px}.conn.live{color:var(--veg)}.conn.warn{color:#b26a00}
+.steps{gap:3px}.step{font-size:.7rem;padding:8px 2px;line-height:1.2;overflow-wrap:anywhere}
+.status-text{font-weight:600;margin:2px 0 4px}
+.eta-big{overflow-wrap:anywhere}
+#map{height:clamp(200px,38vh,320px)}
+#map.fallback{height:auto}
+#map svg{display:block}
+/* phones */
+@media(max-width:820px){
+  .topbar{gap:8px;padding:8px 12px}
+  .hello{display:none}
+  .toolbar{flex-direction:column;flex-wrap:nowrap;align-items:stretch}  /* wrap+column made the line as wide as the chip strip (608px) and zoomed phones out */
+  .toolbar>*{min-width:0;max-width:100%}
+  .toolbar .filters{flex:0 0 auto}  /* in a column layout flex-basis is a HEIGHT: 360px made the chips giant */
+  .tools{width:100%}.tools input{flex:1 1 100%;width:100%}.tools label{flex:1}.tools select{flex:1;min-width:0}
+}
+@media(max-width:420px){
+  main{padding:12px}
+  .brand{font-size:1.1rem}
+  .card .img{height:120px}
+  .step{font-size:.64rem}
+  button{padding:9px 12px}
+  .stepper button{padding:6px 12px}
+}
+
+main,.toolbar{min-width:0}
+
+</style>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/">🚪 Door Hub</a>
+  <form id="search-form" class="search" role="search">
+    <input id="address" placeholder="Benz Circle, Vijayawada" aria-label="Delivery address" autocomplete="off" list="recent-searches" enterkeyhint="search">
+    <datalist id="recent-searches"></datalist>
+    <button type="submit" id="search-btn">Search</button>
+  </form>
+  <button id="locate-btn" class="ghost" type="button" aria-label="Use current location">📍 <span>Use Current Location</span></button>
+  <button id="orders-btn" class="ghost" type="button" aria-label="Your orders">🧾 <span>Orders</span><b id="orders-badge" hidden>0</b></button>
+  <div id="auth-area"></div>
+</header>
+
+<main>
+  <p id="notice" class="notice" role="status" hidden></p>
+  <section class="toolbar" aria-label="Filters">
+    <div class="filters" id="filters" role="tablist" aria-label="Filter restaurants"></div>
+    <div class="tools">
+      <input id="q" type="search" placeholder="Filter by name or cuisine" aria-label="Filter by name or cuisine" autocomplete="off">
+      <label>Sort <select id="sort"><option value="distance">Nearest</option><option value="rating">Top rated</option><option value="eta">Fastest</option></select></label>
+      <label>Within <select id="radius"><option value="1000">1 km</option><option value="3000">3 km</option><option value="5000">5 km</option><option value="10000">10 km</option></select></label>
+    </div>
+  </section>
+  <h2 id="list-title">Restaurants near you</h2>
+  <div id="restaurants" class="grid" aria-live="polite"></div>
+  <footer id="credits" class="credits"></footer>
+</main>
+
+<div id="scrim" hidden></div>
+<aside id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" aria-hidden="true">
+  <div class="drawer-head"><h2 id="drawer-title"></h2><button id="drawer-close" class="icon" aria-label="Close">✕</button></div>
+  <div id="drawer-body"></div>
+  <div id="drawer-foot" hidden></div>
+</aside>
+
+<dialog id="auth-dialog">
+  <form id="auth-form">
+    <h3 id="auth-title">Log in</h3>
+    <input name="name" placeholder="Name" hidden autocomplete="name">
+    <input name="email" type="email" placeholder="Email" required autocomplete="email">
+    <input name="password" type="password" placeholder="Password (6+ chars)" required minlength="6" autocomplete="current-password">
+    <p id="auth-error" class="error" role="alert"></p>
+    <div class="row"><button type="submit">Continue</button>
+    <button type="button" id="auth-switch" class="ghost">Need an account?</button>
+    <button type="button" id="auth-cancel" class="ghost">Cancel</button></div>
+  </form>
+</dialog>
+<script>
+// In-browser mock of the Door Hub API + WebSocket so the UI runs from a single HTML file (no server).
+(() => {
+  const DATA = {"restaurants": [{"place_id": "demo-babai-hotel", "name": "Babai Hotel Tiffins", "type": "South Indian \u00b7 Tiffins", "cuisines": ["South Indian", "Tiffins"], "rating": 4.6, "rating_count": null, "address": "Governorpet, Vijayawada (demo listing)", "lat": 16.5102, "lng": 80.642, "open_now": true, "photo": null, "price_level": null, "eta_min": 20, "eta_max": 25, "pure_veg": true, "source": "demo", "tags": ["tiffins", "top", "veg"], "cover": "https://images.unsplash.com/photo-1589301760014-d929f3979dbc?auto=format&fit=crop&w=1000&h=620&q=80", "cover_is_photo": false, "cover_fallback": "https://images.unsplash.com/photo-1589301760014-d929f3979dbc?auto=format&fit=crop&w=1000&h=620&q=80", "distance_m": 0}, {"place_id": "demo-sweet-magic", "name": "Sweet Magic Sweets & Restaurant", "type": "Andhra \u00b7 North Indian", "cuisines": ["Andhra", "North Indian"], "rating": 4.5, "rating_count": null, "address": "MG Road, Vijayawada (demo listing)", "lat": 16.5032, "lng": 80.65299999999999, "open_now": true, "photo": null, "price_level": null, "eta_min": 30, "eta_max": 35, "pure_veg": false, "source": "demo", "tags": ["top"], "cover": "https://images.unsplash.com/photo-1546833999-b9f581a1996d?auto=format&fit=crop&w=1000&h=620&q=80", "cover_is_photo": false, "cover_fallback": "https://images.unsplash.com/photo-1546833999-b9f581a1996d?auto=format&fit=crop&w=1000&h=620&q=80", "distance_m": 0}, {"place_id": "demo-minerva-coffee", "name": "Minerva Coffee Shop", "type": "Tiffins \u00b7 Filter Coffee", "cuisines": ["Tiffins", "Filter Coffee"], "rating": 4.4, "rating_count": null, "address": "Benz Circle, Vijayawada (demo listing)", "lat": 16.5072, "lng": 80.64999999999999, "open_now": true, "photo": null, "price_level": null, "eta_min": 20, "eta_max": 30, "pure_veg": true, "source": "demo", "tags": ["tiffins", "veg"], "cover": "https://images.unsplash.com/photo-1668236543090-82eba5ee5976?auto=format&fit=crop&w=1000&h=620&q=80", "cover_is_photo": false, "cover_fallback": "https://images.unsplash.com/photo-1668236543090-82eba5ee5976?auto=format&fit=crop&w=1000&h=620&q=80", "distance_m": 0}, {"place_id": "demo-deccan-biryani", "name": "Deccan Biryani House", "type": "Hyderabadi \u00b7 Vijayawada Dum Biryani", "cuisines": ["Hyderabadi", "Vijayawada Dum Biryani"], "rating": 4.7, "rating_count": null, "address": "Labbipet, Vijayawada (demo listing)", "lat": 16.4992, "lng": 80.64399999999999, "open_now": true, "photo": null, "price_level": null, "eta_min": 35, "eta_max": 40, "pure_veg": false, "source": "demo", "tags": ["biryani", "top"], "cover": "https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?auto=format&fit=crop&w=1000&h=620&q=80", "cover_is_photo": false, "cover_fallback": "https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?auto=format&fit=crop&w=1000&h=620&q=80", "distance_m": 0}, {"place_id": "demo-ruchis-coastal", "name": "Ruchi's Coastal Kitchen", "type": "Seafood \u00b7 Spicy Andhra Meals", "cuisines": ["Seafood", "Spicy Andhra Meals"], "rating": 4.3, "rating_count": null, "address": "Gunadala, Vijayawada (demo listing)", "lat": 16.5122, "lng": 80.65599999999999, "open_now": true, "photo": null, "price_level": null, "eta_min": 30, "eta_max": 40, "pure_veg": false, "source": "demo", "tags": [], "cover": "https://images.unsplash.com/photo-1559847844-5315695dadae?auto=format&fit=crop&w=1000&h=620&q=80", "cover_is_photo": false, "cover_fallback": "https://images.unsplash.com/photo-1559847844-5315695dadae?auto=format&fit=crop&w=1000&h=620&q=80", "distance_m": 0}], "menus": {"demo-babai-hotel": [{"id": "a4eedd2f89", "name": "Ghee Karam Dosa", "description": "Crisp dosa with ghee and spicy karam podi", "price_paise": 11000, "veg": true, "category": "Tiffins"}, {"id": "7e92cab6c0", "name": "Masala Dosa", "description": "Golden dosa stuffed with potato masala", "price_paise": 9000, "veg": true, "category": "Tiffins"}, {"id": "64fa46d583", "name": "Idli Sambar", "description": "Soft steamed idlis with sambar and chutneys", "price_paise": 7000, "veg": true, "category": "Tiffins"}, {"id": "bb894dd183", "name": "Medu Vada", "description": "Crisp lentil doughnuts with sambar", "price_paise": 6000, "veg": true, "category": "Tiffins"}, {"id": "e2cc6b8b6e", "name": "Pesarattu", "description": "Green moong dosa with ginger chutney", "price_paise": 8500, "veg": true, "category": "Tiffins"}, {"id": "57e208beb3", "name": "Ven Pongal", "description": "Peppery ghee rice-and-dal porridge", "price_paise": 8000, "veg": true, "category": "Tiffins"}, {"id": "a40a46b40a", "name": "Upma", "description": "Semolina cooked with curry leaves and cashew", "price_paise": 6000, "veg": true, "category": "Tiffins"}, {"id": "4605f9972a", "name": "Filter Coffee", "description": "Strong South Indian decoction coffee", "price_paise": 5000, "veg": true, "category": "Beverages"}], "demo-sweet-magic": [{"id": "3fc9146e60", "name": "Andhra Veg Thali", "description": "Rice, sambar, rasam, 2 curries, pickle, curd, papad", "price_paise": 21000, "veg": true, "category": "Meals"}, {"id": "60350869b3", "name": "Paneer Butter Masala", "description": "Paneer in a rich tomato-butter gravy", "price_paise": 26000, "veg": true, "category": "Curries"}, {"id": "792777c24d", "name": "Dal Tadka", "description": "Yellow dal tempered with garlic and cumin", "price_paise": 18000, "veg": true, "category": "Curries"}, {"id": "0f48c5d392", "name": "Garlic Naan", "description": "Tandoor naan brushed with garlic butter", "price_paise": 6500, "veg": true, "category": "Breads"}, {"id": "4444105966", "name": "Andhra Chicken Curry Meals", "description": "Spicy Andhra chicken curry with rice, rasam, curd", "price_paise": 26000, "veg": false, "category": "Meals"}, {"id": "e62e5f4168", "name": "Gulab Jamun", "description": "Two warm milk dumplings in rose syrup", "price_paise": 8000, "veg": true, "category": "Desserts"}, {"id": "67863b7620", "name": "Double Ka Meetha", "description": "Hyderabadi bread pudding with dry fruits", "price_paise": 9000, "veg": true, "category": "Desserts"}, {"id": "508ee7a25c", "name": "Masala Chai", "description": "Cardamom-ginger milk tea", "price_paise": 3000, "veg": true, "category": "Beverages"}], "demo-minerva-coffee": [{"id": "34dde658d4", "name": "Idli Sambar", "description": "Soft steamed idlis with sambar and chutneys", "price_paise": 7000, "veg": true, "category": "Tiffins"}, {"id": "8bdbb03c4a", "name": "Ghee Karam Dosa", "description": "Crisp dosa with ghee and spicy karam podi", "price_paise": 11000, "veg": true, "category": "Tiffins"}, {"id": "7df955f35d", "name": "Medu Vada", "description": "Crisp lentil doughnuts with sambar", "price_paise": 6000, "veg": true, "category": "Tiffins"}, {"id": "c2983585d2", "name": "Upma", "description": "Semolina cooked with curry leaves and cashew", "price_paise": 6000, "veg": true, "category": "Tiffins"}, {"id": "d40ad2e0c7", "name": "Ven Pongal", "description": "Peppery ghee rice-and-dal porridge", "price_paise": 8000, "veg": true, "category": "Tiffins"}, {"id": "e2d4e2bb15", "name": "Filter Coffee", "description": "Strong South Indian decoction coffee", "price_paise": 5000, "veg": true, "category": "Beverages"}, {"id": "4dc37e8fb0", "name": "Masala Chai", "description": "Cardamom-ginger milk tea", "price_paise": 3000, "veg": true, "category": "Beverages"}, {"id": "db307663a2", "name": "Curd Rice", "description": "Cooling curd rice with pomegranate and pickle", "price_paise": 7000, "veg": true, "category": "Meals"}], "demo-deccan-biryani": [{"id": "b31367128a", "name": "Vijayawada Boneless Chicken Biryani", "description": "Dum-cooked basmati with spicy boneless chicken", "price_paise": 32000, "veg": false, "category": "Biryani"}, {"id": "75cbdedf42", "name": "Mutton Dum Biryani", "description": "Hyderabadi-style slow-cooked mutton biryani", "price_paise": 38000, "veg": false, "category": "Biryani"}, {"id": "0f3747f0c5", "name": "Hyderabadi Veg Dum Biryani", "description": "Vegetables and saffron rice sealed and dum-cooked", "price_paise": 24000, "veg": true, "category": "Biryani"}, {"id": "356ac5ee64", "name": "Chicken 65", "description": "Spicy deep-fried chicken with curry leaves", "price_paise": 22000, "veg": false, "category": "Starters"}, {"id": "28736dae92", "name": "Garlic Naan", "description": "Tandoor naan brushed with garlic butter", "price_paise": 6500, "veg": true, "category": "Breads"}, {"id": "b2462f3fc6", "name": "Gulab Jamun", "description": "Two warm milk dumplings in rose syrup", "price_paise": 8000, "veg": true, "category": "Desserts"}, {"id": "b463c37d20", "name": "Double Ka Meetha", "description": "Hyderabadi bread pudding with dry fruits", "price_paise": 9000, "veg": true, "category": "Desserts"}, {"id": "6ec5ec5f43", "name": "Masala Chai", "description": "Cardamom-ginger milk tea", "price_paise": 3000, "veg": true, "category": "Beverages"}], "demo-ruchis-coastal": [{"id": "dfe08821da", "name": "Apollo Fish Fry", "description": "Tangy, spicy boneless fish fry", "price_paise": 29000, "veg": false, "category": "Seafood"}, {"id": "cd3a084996", "name": "Prawns Masala", "description": "Prawns in a coastal onion-tomato masala", "price_paise": 34000, "veg": false, "category": "Seafood"}, {"id": "b1a9d9f0e6", "name": "Fish Pulusu", "description": "Tamarind-based Andhra fish curry", "price_paise": 28000, "veg": false, "category": "Seafood"}, {"id": "e8b99a2878", "name": "Andhra Chicken Curry Meals", "description": "Spicy Andhra chicken curry with rice, rasam, curd", "price_paise": 26000, "veg": false, "category": "Meals"}, {"id": "8b6df6fadf", "name": "Andhra Veg Thali", "description": "Rice, sambar, rasam, 2 curries, pickle, curd, papad", "price_paise": 21000, "veg": true, "category": "Meals"}, {"id": "5799282ae2", "name": "Vijayawada Boneless Chicken Biryani", "description": "Dum-cooked basmati with spicy boneless chicken", "price_paise": 32000, "veg": false, "category": "Biryani"}, {"id": "ec3db0f4e6", "name": "Curd Rice", "description": "Cooling curd rice with pomegranate and pickle", "price_paise": 7000, "veg": true, "category": "Meals"}, {"id": "4d54dfa3fa", "name": "Gulab Jamun", "description": "Two warm milk dumplings in rose syrup", "price_paise": 8000, "veg": true, "category": "Desserts"}]}, "default_location": {"lat": 16.5062, "lng": 80.648, "address": "Benz Circle, Vijayawada"}};
+  const FEE = 3500, KEY = "demo-token-";
+  const users = {}, orders = []; let uid = 0, oid = 0;
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  const hav = (a, b) => { const R = 6371000, r = Math.PI / 180, dp = (b[0] - a[0]) * r, dl = (b[1] - a[1]) * r;
+    const h = Math.sin(dp / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dl / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
+  const userFrom = (opts) => { const t = ((opts.headers || {}).Authorization || "").replace("Bearer ", ""); return users[t.replace(KEY, "")] || null; };
+  const sims = {}; // order id -> {state, route, listeners}
+  const TEXT = { placed: "Order placed — waiting for the restaurant to accept", preparing: "The restaurant is preparing your food",
+    on_the_way: "Your courier is on the way", delivered: "Delivered — enjoy your meal!" };
+
+  function startSim(o) {
+    const a = [o.restaurant.lat, o.restaurant.lng], b = [o.destination.lat, o.destination.lng], N = 40;
+    // gentle arc (quadratic Bezier) so the path reads like a road rather than a ruler line
+    const c = [(a[0] + b[0]) / 2 - (b[1] - a[1]) * 0.18, (a[1] + b[1]) / 2 + (b[0] - a[0]) * 0.18];
+    const route = Array.from({ length: N + 1 }, (_, i) => { const t = i / N, u = 1 - t;
+      return [u * u * a[0] + 2 * u * t * c[0] + t * t * b[0], u * u * a[1] + 2 * u * t * c[1] + t * t * b[1]]; });
+    const dist = hav(a, b) * 1.25, total = Math.max(120, Math.round(dist / (25000 / 3600))); // seconds of "real" ETA
+    const S = sims[o.id] = { state: null, route, ls: new Set() };
+    const emit = (status, eta, pos, withRoute) => { o.status = status; o.eta_seconds = eta;
+      S.state = { order_id: o.id, status, status_text: TEXT[status], eta_seconds: eta, courier: pos ? { lat: pos[0], lng: pos[1] } : null, route: withRoute ? route : null,
+        distance_m: Math.round(dist), route_source: "estimate", interval_ms: status === "on_the_way" ? 600 : null };
+      S.ls.forEach((f) => f(S.state)); };
+    emit("placed", total + 900, null, true);
+    setTimeout(() => emit("preparing", total + 600, null, false), 1500);
+    // Demo speed: the ride takes ~24 s while the ETA counts down in "real" seconds scaled 5x for visibility.
+    setTimeout(() => { let i = 0; const tick = () => { emit("on_the_way", Math.round(total * (1 - i / N) / 5), route[i], i === 0);
+      if (i++ < N) setTimeout(tick, 600); else emit("delivered", 0, route[N], false); }; tick(); }, 4500);
+  }
+
+  const realFetch = window.fetch.bind(window);
+  window.fetch = async (url, opts = {}) => {
+    const u = new URL(url, location.href), p = u.pathname, body = opts.body ? JSON.parse(opts.body) : null;
+    if (!p.startsWith("/api/") && !p.includes("/api/")) return realFetch(url, opts);
+    const path = p.slice(p.indexOf("/api/"));
+    await new Promise((r) => setTimeout(r, 120));
+    if (path === "/api/config") return json({ maps_key: null, google_live: false, data_source: "demo", default_location: DATA.default_location, max_results: 40, delivery_fee_paise: FEE, currency: "INR" });
+    if (path === "/api/restaurants") { const lat = +u.searchParams.get("lat"), lng = +u.searchParams.get("lng");
+      return json(DATA.restaurants.map((r) => ({ ...r, distance_m: Math.round(hav([lat, lng], [r.lat, r.lng])) })).sort((x, y) => x.distance_m - y.distance_m)
+        .slice(0, +u.searchParams.get("limit") || 40)); }
+    if (path === "/api/reverse") { const lat = +u.searchParams.get("lat"), lng = +u.searchParams.get("lng");
+      return json({ address: `Pinned location (${lat.toFixed(4)}, ${lng.toFixed(4)})`, resolved: false, lat, lng }); }
+    let m = path.match(/^\/api\/restaurants\/([^/]+)\/menu$/);
+    if (m) { const id = decodeURIComponent(m[1]), r = DATA.restaurants.find((x) => x.place_id === id);
+      return r ? json({ restaurant: r, items: DATA.menus[id] }) : json({ detail: "Unknown restaurant" }, 404); }
+    if (path === "/api/geocode") return json({ address: u.searchParams.get("address"), lat: 16.5062, lng: 80.6480, demo: true });
+    if (path === "/api/auth/signup" || path === "/api/auth/login") {
+      const email = (body.email || "").toLowerCase(); let usr = Object.values(users).find((x) => x.email === email);
+      if (path.endsWith("signup")) { if (usr) return json({ detail: "Email already registered" }, 409); usr = users[++uid] = { id: uid, email, name: body.name, pw: body.password }; }
+      else if (!usr || usr.pw !== body.password) return json({ detail: "Invalid email or password" }, 401);
+      return json({ token: KEY + usr.id, user: { id: usr.id, name: usr.name, email: usr.email } }); }
+    const usr = userFrom(opts);
+    if (path === "/api/me") return usr ? json({ id: usr.id, name: usr.name, email: usr.email }) : json({ detail: "Not authenticated" }, 401);
+    if (!usr) return json({ detail: "Not authenticated" }, 401);
+    if (path === "/api/orders" && opts.method === "POST") {
+      const r = DATA.restaurants.find((x) => x.place_id === body.place_id), cat = Object.fromEntries(DATA.menus[body.place_id].map((i) => [i.id, i]));
+      if (hav([r.lat, r.lng], [body.lat, body.lng]) > 25000) return json({ detail: "Delivery address is more than 25 km from this restaurant" }, 400);
+      if ((body.address || "").trim().length < 3) return json({ detail: "Delivery address is required" }, 422);
+      if (body.items.reduce((a, l) => a + l.qty, 0) > 50) return json({ detail: "Orders are limited to 50 items" }, 422);
+      let sub = 0; const items = []; for (const l of body.items) { const it = cat[l.item_id]; if (!it) return json({ detail: "Unknown item" }, 400);
+        sub += it.price_paise * l.qty; items.push({ name: it.name, qty: l.qty, price_paise: it.price_paise, veg: it.veg }); }
+      const o = { id: ++oid, user_id: usr.id, restaurant: { place_id: r.place_id, name: r.name, lat: r.lat, lng: r.lng },
+        destination: { address: body.address, lat: body.lat, lng: body.lng }, items, total_paise: sub + FEE, status: "placed", eta_seconds: 0, created_at: new Date().toISOString() };
+      orders.unshift(o); startSim(o); return json(o, 201); }
+    if (path === "/api/orders") return json(orders.filter((o) => o.user_id === usr.id).slice(0, 50));
+    m = path.match(/^\/api\/orders\/(\d+)$/);
+    if (m) { const o = orders.find((x) => x.id === +m[1] && x.user_id === usr.id); return o ? json(o) : json({ detail: "Order not found" }, 404); }
+    return json({ detail: "Not found" }, 404);
+  };
+
+  window.WebSocket = class {
+    constructor(url) { this.readyState = 0; const id = +url.match(/orders\/(\d+)/)[1]; this._id = id; this._authed = false;
+      setTimeout(() => { this.readyState = 1; this.onopen && this.onopen({}); }, 0); }
+    _emit(obj) { this.onmessage && this.onmessage({ data: JSON.stringify(obj) }); }
+    send(data) {
+      if (data === "ping") return setTimeout(() => this._emit({ type: "pong" }), 0);
+      let msg; try { msg = JSON.parse(data); } catch { return; }
+      if (msg.type !== "auth" || this._authed) return;
+      const S = sims[this._id], uid = +String(msg.token || "").replace(KEY, "");
+      const o = orders.find((x) => x.id === this._id);
+      if (!users[uid] || !o || o.user_id !== uid || !S) { this.readyState = 3; return this.onclose && this.onclose({ code: 4401 }); }
+      this._authed = true; this._f = (st) => this._emit(st); S.ls.add(this._f); this._S = S;
+      if (S.state) setTimeout(() => this._f({ ...S.state, route: S.route }), 0);
+    }
+    close() { this._S?.ls.delete(this._f); this.readyState = 3; }
+  };
+})();
+
+</script>
+<script>
+/* Door Hub frontend (vanilla JS). All money is integer paise; the server is the source of truth for prices. */
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// ₹249 for whole rupees, ₹249.50 otherwise; Indian digit grouping (₹1,25,000).
+const inr = (paise) => { const r = paise / 100, whole = Number.isInteger(r);
+  return "₹" + r.toLocaleString("en-IN", { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: 2 }); };
+const STEPS = [["placed", "Order Placed"], ["preparing", "Preparing"], ["on_the_way", "Out for Delivery"], ["delivered", "Delivered"]];
+const LABEL = Object.fromEntries(STEPS);
+const ROUTE_LABEL = { google: "Google Routes", osrm: "real roads via OSRM", estimate: "estimated path" };
+const FILTERS = [["all", "All"], ["veg", "Pure Veg"], ["biryani", "Biryani"], ["tiffins", "Tiffins"], ["top", "Top Rated"], ["open", "Open now"]];
+const FILTER_TEST = { all: () => true, veg: (r) => r.tags?.includes("veg"), biryani: (r) => r.tags?.includes("biryani"),
+  tiffins: (r) => r.tags?.includes("tiffins"), top: (r) => r.tags?.includes("top"), open: (r) => r.open_now === true };
+const DEFAULT_LOC = { lat: 16.5062, lng: 80.6480, address: "Benz Circle, Vijayawada" };
+const MAX_LINE_QTY = 20, MAX_ITEMS = 50;
+const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode / quota: non-critical */ } } };
+
+const state = { token: store.get("token", null), user: null, cfg: {}, loc: { ...DEFAULT_LOC }, list: [], filter: "all", q: "",
+  sort: store.get("sort", "distance"), radius: store.get("radius", 3000), rest: null, menu: [], cart: {}, view: null, orders: [],
+  pendingCheckout: false, placing: false, orderError: "", mapsBroken: false };
+let trk = null; // active tracking session
+
+// ---------------------------------------------------------------- helpers
+async function api(path, opts = {}) {
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), opts.timeout || 20000);
+  const headers = { "Content-Type": "application/json", ...(state.token ? { Authorization: `Bearer ${state.token}` } : {}) };
+  let r;
+  try { r = await fetch(path, { ...opts, headers, signal: ctl.signal, body: opts.body ? JSON.stringify(opts.body) : undefined }); }
+  catch (e) { throw new Error(e.name === "AbortError" ? "The request timed out — please try again." : "Can't reach the server. Check your connection and try again."); }
+  finally { clearTimeout(timer); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const d = Array.isArray(data.detail) ? data.detail[0]?.msg?.replace(/^Value error, /, "") : data.detail;
+    const e = new Error(d || (r.status === 429 ? "Too many requests — please wait a moment." : `Request failed (${r.status})`)); e.status = r.status; throw e;
+  }
+  return data;
+}
+function notice(msg, kind = "") { const n = $("#notice"); n.textContent = msg || ""; n.hidden = !msg; n.className = "notice" + (kind ? " " + kind : ""); }
+const hav = (a, b) => { const R = 6371000, r = Math.PI / 180, dp = (b.lat - a.lat) * r, dl = (b.lng - a.lng) * r;
+  const h = Math.sin(dp / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dl / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
+const fmtKm = (m) => m < 950 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`;
+
+// ---------------------------------------------------------------- auth
+let signupMode = false;
+function renderAuth() {
+  $("#auth-area").innerHTML = state.user
+    ? `<span class="meta hello">Hi, ${esc(state.user.name)}</span><button class="ghost small" id="logout">Log out</button>`
+    : `<button id="login-open">Log in</button>`;
+}
+$("#auth-area").addEventListener("click", (e) => {  // delegated: no per-render listeners to leak or duplicate
+  if (e.target.id === "logout") logout();
+  if (e.target.id === "login-open") $("#auth-dialog").showModal();
+});
+function logout() {
+  store.set("token", null); state.token = null; state.user = null; state.orders = []; state.cart = {};
+  closeTracking(); renderAuth(); updateBadge();
+  if (state.view === "orders" || state.view === "track" || state.view === "menu") closeDrawer();
+}
+function setMode(s) {
+  signupMode = s; $("#auth-title").textContent = s ? "Sign up" : "Log in";
+  const name = $("#auth-form [name=name]"); name.hidden = !s; name.required = s;
+  $("#auth-form [name=password]").autocomplete = s ? "new-password" : "current-password";
+  $("#auth-switch").textContent = s ? "Have an account?" : "Need an account?";
+}
+$("#auth-switch").onclick = () => setMode(!signupMode);
+$("#auth-cancel").onclick = () => { state.pendingCheckout = false; $("#auth-dialog").close(); };
+$("#auth-form").onsubmit = async (e) => {
+  e.preventDefault(); $("#auth-error").textContent = "";
+  const btn = e.target.querySelector("button[type=submit]"); btn.disabled = true;
+  try {
+    const res = await api(signupMode ? "/api/auth/signup" : "/api/auth/login", { method: "POST", body: Object.fromEntries(new FormData(e.target)) });
+    state.token = res.token; state.user = res.user; store.set("token", res.token);
+    $("#auth-dialog").close(); renderAuth(); await loadOrders();
+    if (state.pendingCheckout) { state.pendingCheckout = false; checkout(); }
+  } catch (err) { $("#auth-error").textContent = err.message; }
+  finally { btn.disabled = false; }
+};
+
+// ---------------------------------------------------------------- discovery
+const rememberSearch = (addr) => { if (!addr || addr === "Current location") return;
+  const rec = [addr, ...store.get("recent", []).filter((a) => a !== addr)].slice(0, 6); store.set("recent", rec); renderRecent(); };
+const renderRecent = () => { $("#recent-searches").innerHTML = store.get("recent", []).map((a) => `<option value="${esc(a)}"></option>`).join(""); };
+
+$("#search-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const a = $("#address").value.trim();
+  if (a.length < 3) return notice("Enter a delivery address or area, e.g. Benz Circle, Vijayawada.", "warn");
+  if (a === state.loc.address) return loadRestaurants();  // same place: just refresh
+  const btn = $("#search-btn"); btn.disabled = true; btn.textContent = "Searching…";
+  try {
+    const g = await api(`/api/geocode?address=${encodeURIComponent(a)}`);
+    state.loc = g; $("#address").value = g.address;
+    if (!g.demo) rememberSearch(g.address);
+    await loadRestaurants();
+    if (g.demo) notice("Couldn't look that address up right now, so showing the default Benz Circle, Vijayawada area. Try again in a moment.", "warn");
+  } catch (err) { notice(err.message, "warn"); }
+  finally { btn.disabled = false; btn.textContent = "Search"; }
+};
+$("#locate-btn").onclick = () => {
+  if (!navigator.geolocation) return notice("Your browser doesn't support location. Type an address instead.", "warn");
+  const btn = $("#locate-btn"); btn.disabled = true;
+  navigator.geolocation.getCurrentPosition(async (p) => {
+    const lat = p.coords.latitude, lng = p.coords.longitude;
+    let address = `Pinned location (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+    try { address = (await api(`/api/reverse?lat=${lat}&lng=${lng}`, { timeout: 8000 })).address || address; } catch { /* keep the pinned label */ }
+    state.loc = { lat, lng, address }; $("#address").value = address; btn.disabled = false; loadRestaurants();
+  }, (err) => { btn.disabled = false;
+    notice(err.code === 1 ? "Location permission was denied. Allow it in your browser, or type an address." : "Couldn't get your location. Type an address instead.", "warn"); },
+  { timeout: 10000, maximumAge: 60000 });
+};
+$("#q").addEventListener("input", (e) => { state.q = e.target.value.trim().toLowerCase(); renderGrid(); });
+$("#sort").addEventListener("change", (e) => { state.sort = e.target.value; store.set("sort", state.sort); renderGrid(); });
+$("#radius").addEventListener("change", (e) => { state.radius = +e.target.value; store.set("radius", state.radius); loadRestaurants(); });
+$("#filters").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (b && !b.disabled) { state.filter = b.dataset.f; renderGrid(); } });
+
+let searchSeq = 0;  // only the newest search may update the page (older, slower responses are dropped)
+async function loadRestaurants() {
+  const seq = ++searchSeq;
+  notice(""); showSkeleton();
+  try {
+    const list = await api(`/api/restaurants?lat=${state.loc.lat}&lng=${state.loc.lng}&radius=${state.radius}`, { timeout: 30000 });
+    if (seq !== searchSeq) return;
+    state.list = list; state.loadError = null;
+    const f = list[0]?.fallback_from, src = list[0]?.source;
+    if (f) notice(`${{ google: "Google", foursquare: "Foursquare", osm: "OpenStreetMap" }[f] || f} wasn't available, so these are ${src === "demo" ? "sample Benz Circle restaurants" : "live OpenStreetMap listings"} instead.`, "warn");
+    else if (src === "openstreetmap") notice("Live OpenStreetMap listings (free open data). Ratings and Google photos appear once a Google or Foursquare key is set.");
+    else if (src === "demo") notice("Demo catalog: sample Benz Circle restaurants (live data is disabled or unreachable).");
+    renderGrid();
+  } catch (e) {
+    if (seq !== searchSeq) return;
+    state.list = []; state.loadError = e.message; renderGrid();
+  }
+}
+const showSkeleton = () => { $("#list-title").textContent = "Finding restaurants…";
+  $("#restaurants").innerHTML = Array.from({ length: 6 }, () => `<div class="card skeleton" aria-hidden="true"><div class="img"></div><div class="body"><div class="sk l1"></div><div class="sk l2"></div></div></div>`).join(""); };
+
+// Cover image: primary (Google/Foursquare photo or curated), then the curated fallback, then gradient + emoji. Never a broken icon.
+const coverImg = (r) => r.cover ? `<img class="cover" src="${esc(r.cover)}" ${r.cover_fallback && r.cover_fallback !== r.cover ? `data-fb="${esc(r.cover_fallback)}"` : ""} alt="${esc(r.name)}" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : "";
+function coverFailed(img) { const fb = img.dataset.fb; if (fb && !img.dataset.tried && img.src !== fb) { img.dataset.tried = "1"; img.src = fb; } else img.remove(); }
+document.addEventListener("error", (e) => { const t = e.target; if (t?.tagName === "IMG" && t.classList.contains("cover")) coverFailed(t); }, true);
+const sweepBroken = (root) => root.querySelectorAll("img.cover").forEach((i) => { if (i.complete && i.naturalWidth === 0) coverFailed(i); });
+const emojiFor = (r) => r.tags?.includes("biryani") ? "🍛" : r.tags?.includes("tiffins") ? "🥞" : "🍽️";
+
+function renderCredits() {
+  const src = state.list[0]?.source, a = (h, t) => `<a href="${h}" target="_blank" rel="noopener">${t}</a>`;
+  $("#credits").innerHTML = { openstreetmap: `Restaurant data ${a("https://www.openstreetmap.org/copyright", "© OpenStreetMap contributors")} · routes by ${a("https://project-osrm.org", "OSRM")}`,
+    foursquare: `Restaurant data powered by ${a("https://foursquare.com", "<b>Foursquare</b>")}`,
+    google: `Restaurant data & photos from ${a("https://developers.google.com/maps", "Google Maps Platform")}`,
+    demo: "Sample data for demonstration only" }[src] || "";
+}
+function renderFilters() {
+  const counts = Object.fromEntries(FILTERS.map(([k]) => [k, state.list.filter(FILTER_TEST[k]).length]));
+  $("#filters").innerHTML = FILTERS.map(([k, l]) => { const dead = k !== "all" && !counts[k] && state.list.length;
+    return `<button class="chip" role="tab" data-f="${k}" aria-selected="${state.filter === k}" ${dead ? "disabled" : ""} title="${dead ? "None of these restaurants match" : ""}">${l}${state.list.length ? ` <i>${counts[k]}</i>` : ""}</button>`; }).join("");
+}
+const sorters = { distance: (a, b) => a.distance_m - b.distance_m, eta: (a, b) => a.eta_min - b.eta_min || a.distance_m - b.distance_m,
+  rating: (a, b) => (b.rating ?? -1) - (a.rating ?? -1) || a.distance_m - b.distance_m };
+function emptyPanel(icon, title, msg, actions = "") { return `<div class="empty-panel"><div class="big">${icon}</div><h3>${esc(title)}</h3><p>${esc(msg)}</p><div class="row">${actions}</div></div>`; }
+
+function renderGrid() {
+  if (state.filter !== "all" && !state.list.some(FILTER_TEST[state.filter])) state.filter = "all";  // never strand the user on an empty filter
+  renderFilters(); renderCredits();
+  const grid = $("#restaurants"), where = state.loc.address || "you";
+  if (state.loadError) {
+    $("#list-title").textContent = "Couldn't load restaurants";
+    grid.innerHTML = emptyPanel("⚠️", "Something went wrong", state.loadError, `<button data-act="retry">Try again</button>`); return wireEmpty();
+  }
+  if (!state.list.length) {
+    $("#list-title").textContent = `No restaurants near ${where}`;
+    grid.innerHTML = emptyPanel("🔍", "No restaurants found here", `Nothing within ${state.radius / 1000} km of ${where}.`,
+      (state.radius < 10000 ? `<button data-act="wider">Search 10 km</button>` : "") + `<button class="ghost" data-act="home">Back to Benz Circle</button>`); return wireEmpty();
+  }
+  let rows = state.list.filter(FILTER_TEST[state.filter]);
+  if (state.q) rows = rows.filter((r) => `${r.name} ${(r.cuisines || []).join(" ")} ${r.type} ${(r.tags || []).join(" ")}`.toLowerCase().includes(state.q));
+  rows = [...rows].sort(sorters[state.sort] || sorters.distance);
+  $("#list-title").textContent = `${rows.length} restaurant${rows.length === 1 ? "" : "s"} near ${where}`;
+  if (!rows.length) { grid.innerHTML = emptyPanel("🍽️", "No restaurants match", "Try a different filter or search text.", `<button data-act="reset">Reset filters</button>`); return wireEmpty(); }
+  grid.innerHTML = rows.map((r) => `
+    <button class="card" data-id="${esc(r.place_id)}" aria-label="${esc(r.name)}">
+      <div class="img" data-emoji="${emojiFor(r)}">${coverImg(r)}<span class="eta">${r.source === "google" || r.source === "demo" ? "" : "~"}${r.eta_min}–${r.eta_max} min</span></div>
+      <div class="body"><div class="name">${esc(r.name)}</div>
+        <div class="tags">${(r.cuisines || [r.type]).slice(0, 3).map((c) => `<span class="tag">${esc(c)}</span>`).join("")}${r.pure_veg ? `<span class="tag veg">Pure Veg</span>` : ""}</div>
+        <div class="meta">${r.rating ? `★ ${r.rating}${r.rating_count ? ` (${r.rating_count})` : ""}` : "Not rated"} · ${fmtKm(r.distance_m)}</div>
+        ${r.open_now == null ? "" : `<div><span class="badge ${r.open_now === false ? "closed" : ""}">${r.open_now === false ? "Closed" : "Open now"}</span></div>`}</div></button>`).join("");
+  sweepBroken(grid);
+}
+function wireEmpty() {
+  $("#restaurants").querySelectorAll("[data-act]").forEach((b) => b.onclick = () => ({
+    retry: loadRestaurants, home: () => { state.loc = { ...(state.cfg.default_location || DEFAULT_LOC) }; $("#address").value = state.loc.address; loadRestaurants(); },
+    wider: () => { $("#radius").value = state.radius = 10000; store.set("radius", 10000); loadRestaurants(); },
+    reset: () => { state.filter = "all"; state.q = ""; $("#q").value = ""; renderGrid(); } }[b.dataset.act]()));
+}
+$("#restaurants").addEventListener("click", (e) => { const c = e.target.closest(".card[data-id]"); if (c) openMenu(c.dataset.id); });
+
+// ---------------------------------------------------------------- drawer (focus-trapped, restores focus)
+let lastFocus = null;
+const focusables = () => [...$("#drawer").querySelectorAll("button:not([disabled]), a[href], input, select")].filter((x) => x.offsetParent !== null);
+function openDrawer(view) {
+  const d = $("#drawer"); if (!d.classList.contains("open")) lastFocus = document.activeElement;
+  state.view = view; d.classList.add("open"); d.setAttribute("aria-hidden", "false"); $("#scrim").hidden = false; document.body.classList.add("noscroll");
+  $("#drawer-close").focus({ preventScroll: true });
+}
+function closeDrawer() {
+  $("#drawer").classList.remove("open"); $("#drawer").setAttribute("aria-hidden", "true"); $("#scrim").hidden = true; document.body.classList.remove("noscroll");
+  state.view = null; lastFocus?.focus?.({ preventScroll: true });
+}
+$("#drawer-close").onclick = closeDrawer; $("#scrim").onclick = closeDrawer;
+document.addEventListener("keydown", (e) => {
+  if (!state.view) return;
+  if (e.key === "Escape") return closeDrawer();
+  if (e.key === "Tab") { const f = focusables(); if (!f.length) return; const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); } }
+});
+const setFoot = (html) => { const f = $("#drawer-foot"); f.hidden = !html; f.innerHTML = html || ""; };
+const vegMark = (v) => `<span class="vn ${v ? "" : "nv"}" title="${v ? "Veg" : "Non-Veg"}"></span>`;
+const vegBadge = (v) => `<span class="vbadge ${v ? "" : "nv"}">${v ? "Veg" : "Non-Veg"}</span>`;
+
+// ---------------------------------------------------------------- menu + cart
+let menuSeq = 0;
+async function openMenu(id) {
+  const seq = ++menuSeq;
+  try {
+    const m = await api(`/api/restaurants/${encodeURIComponent(id)}/menu`);
+    if (seq !== menuSeq) return;
+    if (state.rest?.place_id !== id) state.cart = {};
+    state.rest = m.restaurant; state.menu = m.items; state.orderError = ""; renderMenu(); openDrawer("menu"); $("#drawer-body").scrollTop = 0;
+  } catch (e) {
+    if (seq !== menuSeq) return;
+    notice(e.message, "warn");
+    if (e.status === 404) loadRestaurants();  // the list went stale (server restarted / cache expired): refresh it
+  }
+}
+const cartLines = () => Object.entries(state.cart).map(([id, qty]) => ({ it: state.menu.find((m) => m.id === id), qty })).filter((l) => l.it);
+const cartCount = () => Object.values(state.cart).reduce((a, b) => a + b, 0);
+function stepperHtml(id) {
+  const q = state.cart[id] || 0, full = q >= MAX_LINE_QTY || cartCount() >= MAX_ITEMS;
+  return q ? `<div class="stepper"><button data-dec="${id}" aria-label="Remove one">−</button><span aria-live="polite">${q}</span><button data-inc="${id}" aria-label="Add one" ${full ? "disabled" : ""}>+</button></div>`
+           : `<button class="ghost small" data-inc="${id}" ${full ? "disabled" : ""}>Add</button>`;
+}
+function renderMenu(focusSel) {
+  const body = $("#drawer-body"), top = body.scrollTop, r = state.rest, cats = [...new Set(state.menu.map((i) => i.category))], lines = cartLines();
+  $("#drawer-title").textContent = r.name;
+  body.innerHTML = `<div class="img hero" data-emoji="${emojiFor(r)}">${coverImg(r)}</div>
+    <div class="meta">${esc((r.cuisines || []).join(" · "))} · ${r.rating ? `★ ${r.rating}` : "Not rated"} · ${r.eta_min}–${r.eta_max} min</div>${r.address ? `<div class="meta">📍 ${esc(r.address)}</div>` : ""}${r.url ? `<div class="meta"><a href="${esc(r.url)}" target="_blank" rel="noopener">View on Foursquare ↗</a> · powered by Foursquare</div>` : ""}
+    <div class="sample">ℹ️ Sample menu &amp; prices for this demo — ${esc(r.name)} isn't a Door Hub partner.</div>` +
+    cats.map((c) => `<h4 class="cat">${esc(c)}</h4>` + state.menu.filter((i) => i.category === c).map((i) => `
+      <div class="item"><div class="info"><div class="nm">${vegMark(i.veg)}${esc(i.name)} ${vegBadge(i.veg)}</div>
+        <div class="meta">${esc(i.description)}</div><b>${inr(i.price_paise)}</b></div>${stepperHtml(i.id)}</div>`).join("")).join("") +
+    (lines.length ? `<h4 class="cat">Your cart</h4>` + lines.map((l) => `<div class="item"><span>${l.qty} × ${esc(l.it.name)}</span><b>${inr(l.it.price_paise * l.qty)}</b></div>`).join("") : "");
+  body.scrollTop = top; sweepBroken(body);
+  if (focusSel) body.querySelector(focusSel)?.focus({ preventScroll: true });  // keep keyboard focus on the control just used
+  if (!lines.length) return setFoot("");
+  const sub = lines.reduce((a, l) => a + l.it.price_paise * l.qty, 0), fee = state.cfg.delivery_fee_paise ?? 0;
+  setFoot(`${state.orderError ? `<div class="error" role="alert">${esc(state.orderError)}</div>` : ""}
+    <div class="sum"><span>Subtotal</span><span>${inr(sub)}</span></div><div class="sum"><span>Delivery fee</span><span>${inr(fee)}</span></div>
+    <div class="sum total"><span>Total</span><span>${inr(sub + fee)}</span></div><div class="meta">Deliver to: ${esc(state.loc.address)}</div>
+    <button id="checkout" ${state.placing ? "disabled" : ""}>${state.placing ? "Placing order…" : `Place Order · ${inr(sub + fee)}`}</button>`);
+}
+$("#drawer-body").addEventListener("click", (e) => {  // delegated: one listener, never duplicated across re-renders
+  if (state.view !== "menu") return;
+  const inc = e.target.closest("[data-inc]"), dec = e.target.closest("[data-dec]");
+  if (inc && !inc.disabled) { const id = inc.dataset.inc; if ((state.cart[id] || 0) < MAX_LINE_QTY && cartCount() < MAX_ITEMS) state.cart[id] = (state.cart[id] || 0) + 1; state.orderError = ""; renderMenu(`[data-inc="${id}"]`); }
+  if (dec) { const id = dec.dataset.dec; if (--state.cart[id] <= 0) delete state.cart[id]; state.orderError = ""; renderMenu(state.cart[id] ? `[data-dec="${id}"]` : `[data-inc="${id}"]`); }
+});
+$("#drawer-foot").addEventListener("click", (e) => { if (e.target.id === "checkout") checkout(); });
+async function checkout() {
+  if (!state.user) { state.pendingCheckout = true; $("#auth-dialog").showModal(); return; }
+  if (state.placing || !cartLines().length) return;
+  state.placing = true; state.orderError = ""; renderMenu();
+  try {
+    const o = await api("/api/orders", { method: "POST", body: { place_id: state.rest.place_id, address: state.loc.address || "Delivery address",
+      lat: state.loc.lat, lng: state.loc.lng, items: Object.entries(state.cart).map(([item_id, qty]) => ({ item_id, qty })) } });
+    state.cart = {}; state.placing = false; await loadOrders(); track(o);
+  } catch (e) {  // keep the drawer and cart: show the problem next to the button instead of throwing the user out
+    state.placing = false; state.orderError = e.message; renderMenu();
+    if (e.status === 401) { state.token = null; state.user = null; store.set("token", null); renderAuth(); state.pendingCheckout = true; $("#auth-dialog").showModal(); }
+    if (e.status === 404) loadRestaurants();
+  }
+}
+
+// ---------------------------------------------------------------- orders
+const activeCount = () => state.orders.filter((o) => o.status !== "delivered").length;
+function updateBadge() { const b = $("#orders-badge"), n = activeCount(); b.hidden = !n; b.textContent = n; }
+async function loadOrders() {
+  if (!state.token) return;
+  try { state.orders = await api("/api/orders", { timeout: 10000 }); }
+  catch (e) { if (e.status === 401) logout(); return; }
+  updateBadge(); if (state.view === "orders") renderOrders();
+}
+function renderOrders() {
+  $("#drawer-title").textContent = "Your orders"; setFoot("");
+  const body = $("#drawer-body");
+  if (!state.user) { body.innerHTML = emptyPanel("🔒", "Log in to see your orders", "Your order history and live tracking are tied to your account.", `<button data-act="login">Log in</button>`); return; }
+  body.innerHTML = state.orders.length ? state.orders.map((o) => `
+    <div class="item order"><div class="info"><div class="nm">${esc(o.restaurant.name)} <span class="pill ${o.status}">${LABEL[o.status] || o.status}</span></div>
+      <ul class="lines">${o.items.map((i) => `<li><span>${i.qty} × ${esc(i.name)}</span><span>${inr(i.price_paise * i.qty)}</span></li>`).join("")}
+        <li class="fee"><span>Delivery fee</span><span>${inr(o.total_paise - o.items.reduce((a, i) => a + i.price_paise * i.qty, 0))}</span></li></ul>
+      <div><b>${inr(o.total_paise)}</b> <span class="meta">· ${new Date(o.created_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</span></div></div>
+      <button class="small ghost" data-track="${o.id}">${o.status === "delivered" ? "View" : "Track"}</button></div>`).join("")
+    : emptyPanel("🧾", "No orders yet", "Pick a restaurant to place your first order.");
+}
+$("#drawer-body").addEventListener("click", (e) => {
+  const t = e.target.closest("[data-track]"); if (t) { const o = state.orders.find((x) => x.id == t.dataset.track); if (o) track(o); }
+  if (e.target.closest("[data-act=login]")) $("#auth-dialog").showModal();
+});
+$("#orders-btn").onclick = async () => { if (state.view === "orders") return closeDrawer(); openDrawer("orders"); renderOrders(); await loadOrders(); };
+setInterval(() => { if (state.token && activeCount() > 0 && !document.hidden) loadOrders(); }, 12000);  // safety net behind the live socket
+
+// ---------------------------------------------------------------- live tracking
+let mapsPromise = null;
+function loadMaps() {
+  if (!state.cfg.maps_key || state.mapsBroken) return Promise.resolve(false);
+  mapsPromise ??= new Promise((res) => {
+    const timer = setTimeout(() => { state.mapsBroken = true; res(false); }, 8000);  // never hang the tracker waiting on Google
+    window.__mapsReady = () => { clearTimeout(timer); res(!!window.google?.maps?.Map); };
+    const s = document.createElement("script"); s.async = true;
+    s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(state.cfg.maps_key)}&callback=__mapsReady`;
+    s.onerror = () => { clearTimeout(timer); state.mapsBroken = true; res(false); }; document.head.appendChild(s);
+  });
+  return mapsPromise;
+}
+// Google calls this when the key is invalid/billing is off: swap to the built-in map instead of leaving an error overlay.
+window.gm_authFailure = () => { state.mapsBroken = true; const t = trk; if (!t || t.mapKind !== "g") return;
+  t.mapKind = null; t.gmap = t.line = t.marker = null; t.mapRouteKey = null; t.mapEl.innerHTML = ""; buildMap(); };
+
+function closeTracking() {
+  if (!trk) return; const t = trk; trk = null; t.closed = true;
+  clearTimeout(t.retryTimer); clearInterval(t.pingTimer); clearInterval(t.pollTimer); cancelAnimationFrame(t.raf);
+  try { t.ws?.close(); } catch { /* already closed */ }
+  try { t.marker?.setMap?.(null); t.line?.setMap?.(null); } catch { /* map gone */ }
+}
+function track(order) {
+  closeTracking();
+  const t = trk = { order, route: null, pos: null, etaAt: null, status: order.status, mapKind: null, raf: 0, retry: 0, wsState: "connecting", closed: false };
+  openDrawer("track"); renderTrack(); connectWs(t);
+}
+function connectWs(t) {
+  if (t !== trk || t.closed) return;
+  const ws = t.ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/orders/${t.order.id}`);
+  ws.onopen = () => { ws.send(JSON.stringify({ type: "auth", token: state.token })); t.retry = 0; setConn(t, "live");  // token goes in the first message, never the URL
+    clearInterval(t.pingTimer); t.pingTimer = setInterval(() => { if (ws.readyState === 1) ws.send("ping"); }, 25000); };
+  ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch { return; } if (m.type === "pong") return; onTrackMsg(t, m); };
+  ws.onclose = (ev) => {
+    clearInterval(t.pingTimer); if (t !== trk || t.closed) return;
+    if (ev.code === 4401) return setConn(t, "auth");                    // token rejected: reconnecting won't help
+    if (t.status === "delivered") return setConn(t, "done");
+    setConn(t, "retry"); startPoll(t);
+    t.retryTimer = setTimeout(() => connectWs(t), Math.min(1000 * 2 ** t.retry++, 15000));  // 1s, 2s, 4s … 15s
+  };
+  ws.onerror = () => { /* onclose follows and handles the retry */ };
+}
+// While the socket is down, poll the REST API so status still advances and "Your Orders" stays correct.
+function startPoll(t) {
+  if (t.pollTimer) return;
+  t.pollTimer = setInterval(async () => {
+    if (t !== trk || t.wsState === "live") { clearInterval(t.pollTimer); t.pollTimer = null; return; }
+    try { const o = await api(`/api/orders/${t.order.id}`, { timeout: 8000 });
+      if (o.status !== t.status) { t.status = o.status; t.etaAt = Date.now() + (o.eta_seconds || 0) * 1000; paintStatus(); loadOrders(); } } catch { /* still offline */ }
+  }, 6000);
+}
+function setConn(t, s) {
+  t.wsState = s; const el = $("#conn"); if (t !== trk || !el) return;
+  const m = { live: ["live", "● Live"], retry: ["warn", "Reconnecting…"], auth: ["warn", "Session expired — log in again to keep tracking"], done: ["live", ""], connecting: ["warn", "Connecting…"] }[s];
+  el.className = "conn " + m[0]; el.textContent = m[1];
+}
+function renderTrack() {
+  const t = trk; if (!t) return; const o = t.order, items = o.items || [];
+  $("#drawer-title").textContent = `Order #${o.id} · ${o.restaurant.name}`; setFoot("");
+  $("#drawer-body").innerHTML = `<div id="conn" class="conn"></div><div id="stepper" class="steps"></div><div class="status-text" id="status-text"></div>
+    <div class="meta" id="eta-label"></div><div class="eta-big" id="eta">–</div>
+    <div id="map" role="img" aria-label="Delivery map"></div>
+    <div class="meta">Delivering to ${esc(o.destination.address)}</div>
+    <h4 class="cat">Order summary</h4><ul class="lines">${items.map((i) => `<li><span>${i.qty} × ${esc(i.name)}</span><span>${inr(i.price_paise * i.qty)}</span></li>`).join("")}
+      <li class="fee"><span>Delivery fee</span><span>${inr(o.total_paise - items.reduce((a, i) => a + i.price_paise * i.qty, 0))}</span></li>
+      <li class="sum total"><span>Total</span><span>${inr(o.total_paise)}</span></li></ul>`;
+  t.mapEl = $("#map"); t.mapKind = null; t.mapRouteKey = null; t.marker = null; t.gmap = null; t.line = null;
+  setConn(t, t.wsState); paintStatus(); buildMap();
+}
+function paintStatus() {
+  const t = trk; if (!t || state.view !== "track" || !$("#stepper")) return;
+  const idx = STEPS.findIndex((s) => s[0] === t.status);
+  $("#stepper").innerHTML = STEPS.map((s, i) => `<div class="step ${i <= idx ? "done" : ""} ${i === idx ? "cur" : ""}" ${i === idx ? 'aria-current="step"' : ""}>${s[1]}</div>`).join("");
+  $("#status-text").textContent = t.statusText || "";
+  paintEta();
+}
+function paintEta() {
+  const t = trk; if (!t || state.view !== "track" || !$("#eta")) return;
+  if (t.status === "delivered") { $("#eta-label").textContent = ""; $("#eta").textContent = "Delivered — enjoy your meal! 🎉"; return; }
+  if (t.etaAt == null) { $("#eta").textContent = "–"; return; }
+  const s = Math.max(0, Math.round((t.etaAt - Date.now()) / 1000)), d = t.pos ? hav(t.pos, t.order.destination) : t.distance;
+  $("#eta-label").textContent = `Estimated arrival in${d != null ? ` · ${t.pos ? fmtKm(d) + " away" : fmtKm(d) + " route"}` : ""}`;
+  $("#eta").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+setInterval(paintEta, 1000);
+
+function onTrackMsg(t, m) {
+  if (t !== trk || !m || !m.status) return;
+  const changed = m.status !== t.status;
+  t.status = m.status; t.statusText = m.status_text || t.statusText; t.etaAt = Date.now() + (m.eta_seconds || 0) * 1000;
+  if (m.distance_m != null) { t.distance = m.distance_m; t.routeSource = m.route_source; }
+  if (m.route) { t.route = m.route; buildMap(); }
+  if (m.courier) moveCourier(t, m.courier, m.interval_ms);
+  paintStatus();
+  if (changed || m.status === "delivered") loadOrders();  // keep "Your Orders" + badge fresh on every transition
+}
+
+// ----- map: Google Maps JS when a browser key works, otherwise the built-in SVG street-route map -----
+async function buildMap() {
+  const t = trk; if (!t || !t.mapEl || state.view !== "track") return;
+  const el = t.mapEl, o = t.order, pts = t.route || [[o.restaurant.lat, o.restaurant.lng], [o.destination.lat, o.destination.lng]];
+  const key = `${pts.length}:${t.mapKind || "?"}`;
+  if (t.mapRouteKey === key) return; t.mapRouteKey = key;
+  const useGoogle = t.mapKind ? t.mapKind === "g" : await loadMaps();
+  if (t !== trk || !el.isConnected) return;
+  if (useGoogle && !state.mapsBroken) {
+    try {
+      t.mapKind = "g";
+      if (!t.gmap) { t.gmap = new google.maps.Map(el, { center: o.destination, zoom: 14, disableDefaultUI: true, zoomControl: true });
+        new google.maps.Marker({ map: t.gmap, position: o.destination, label: "🏠", title: "Delivery address" });
+        new google.maps.Marker({ map: t.gmap, position: o.restaurant, label: "🍽", title: o.restaurant.name }); }
+      t.line?.setMap(null); const path = pts.map(([lat, lng]) => ({ lat, lng }));
+      t.line = new google.maps.Polyline({ map: t.gmap, path, strokeColor: "#e8590c", strokeWeight: 5, strokeOpacity: 0.9 });
+      const b = new google.maps.LatLngBounds(); path.forEach((p) => b.extend(p)); t.gmap.fitBounds(b);
+      if (t.pos) setCourier(t, t.pos);
+      return;
+    } catch { state.mapsBroken = true; t.gmap = t.line = t.marker = null; el.innerHTML = ""; }  // Google failed mid-way: use the built-in map
+  }
+  t.mapKind = "s"; el.classList.add("fallback"); drawSvg(t, el, pts);
+}
+function drawSvg(t, el, pts) {
+  const lats = pts.map((p) => p[0]), lngs = pts.map((p) => p[1]);
+  const la0 = Math.min(...lats), la1 = Math.max(...lats), ln0 = Math.min(...lngs), ln1 = Math.max(...lngs);
+  const W = 300, H = 200, pad = 26, sx = ln1 - ln0 || 1e-6, sy = la1 - la0 || 1e-6, k = Math.min((W - 2 * pad) / sx, (H - 2 * pad) / sy);
+  const ox = (W - sx * k) / 2, oy = (H - sy * k) / 2;
+  t.pr = (lat, lng) => [ox + (lng - ln0) * k, H - oy - (lat - la0) * k];
+  const [rx, ry] = t.pr(...pts[0]), [dx, dy] = t.pr(...pts[pts.length - 1]);
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Delivery route from the restaurant to your address"><rect width="${W}" height="${H}" fill="#eef3ea" rx="8"/>
+    <polyline points="${pts.map((p) => t.pr(...p).join(",")).join(" ")}" fill="none" stroke="#e8590c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="${rx}" y="${ry}" font-size="18" text-anchor="middle">🍽️</text><text x="${dx}" y="${dy}" font-size="18" text-anchor="middle">🏠</text>
+    <text id="fb-courier" font-size="20" text-anchor="middle" visibility="hidden">🛵</text></svg>
+    <div class="meta">Built-in street-route map · ${ROUTE_LABEL[t.routeSource] || "route"}${state.cfg.maps_key && !state.mapsBroken ? "" : " — set GOOGLE_MAPS_BROWSER_KEY for the Google map."}</div>`;
+  if (t.pos) setCourier(t, t.pos);
+}
+function setCourier(t, p) {
+  t.pos = p;
+  if (t.mapKind === "g" && t.gmap) { try { t.marker ??= new google.maps.Marker({ map: t.gmap, label: "🛵", zIndex: 9, title: "Courier" }); t.marker.setPosition(p); } catch { /* map torn down */ } }
+  else if (t.mapKind === "s" && t.pr) { const c = $("#fb-courier"); if (!c) return; const [x, y] = t.pr(p.lat, p.lng);
+    c.setAttribute("x", x); c.setAttribute("y", y); c.setAttribute("visibility", "visible"); }
+}
+// Glide the scooter between updates over the server's own update interval, so motion is continuous instead of stepping.
+function moveCourier(t, target, intervalMs) {
+  cancelAnimationFrame(t.raf);
+  if (!t.pos || hav(t.pos, target) > 2000) return setCourier(t, target);  // first fix, or a big jump (reconnect/resume): snap
+  const from = { ...t.pos }, dur = Math.min(Math.max(intervalMs || 1000, 250), 15000), t0 = performance.now();
+  const step = (now) => { if (t !== trk) return; const f = Math.min(1, (now - t0) / dur);
+    setCourier(t, { lat: from.lat + (target.lat - from.lat) * f, lng: from.lng + (target.lng - from.lng) * f });
+    if (f < 1) t.raf = requestAnimationFrame(step); };
+  t.raf = requestAnimationFrame(step);
+}
+document.addEventListener("visibilitychange", () => {  // coming back to the tab: refresh orders and reconnect immediately
+  if (document.hidden) return; loadOrders();
+  if (trk && trk.wsState === "retry") { clearTimeout(trk.retryTimer); trk.retry = 0; connectWs(trk); }
+});
+
+// ---------------------------------------------------------------- init
+async function init() {
+  try { state.cfg = await api("/api/config", { timeout: 10000 }); }
+  catch (e) {
+    $("#list-title").textContent = "Door Hub is unavailable";
+    $("#restaurants").innerHTML = emptyPanel("🔌", "Can't reach the server", e.message, `<button onclick="location.reload()">Reload</button>`); return;
+  }
+  if (state.cfg.default_location) state.loc = { ...state.cfg.default_location };
+  $("#sort").value = state.sort; $("#radius").value = String(state.radius);
+  if (![...$("#radius").options].some((o) => o.value === String(state.radius))) { state.radius = 3000; $("#radius").value = "3000"; }
+  if (state.token) { try { state.user = await api("/api/me", { timeout: 10000 }); } catch (e) { if (e.status === 401) { state.token = null; store.set("token", null); } } }
+  renderAuth(); renderRecent(); loadOrders();
+  $("#address").value = state.loc.address; loadRestaurants();
+}
+init();
+
+</script>
+</body>
+</html>
