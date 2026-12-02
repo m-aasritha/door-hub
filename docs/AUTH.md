@@ -21,6 +21,19 @@ A phone can be used to **log in** only once it has been verified (by an SMS sign
 
 With nothing configured and dev mode off, sign-up/login answer **503 "Verification messages aren't set up"** — the server never silently skips the second factor.
 
+## Can't get in? Credentials-only mode and the account tool
+* **Credentials-only mode:** set `AUTH_REQUIRE_2FA=0` in `.env` and restart. Sign-up and login then validate email-or-phone + password and start the session
+  immediately (no code). Intended for a private/local install with no email/SMS provider. Wrong passwords are still rejected, five failures still lock the account for
+  15 minutes, existing accounts can never be overwritten by a new sign-up, and the server logs a warning at startup. Sessions issued this way stop working if you later
+  turn 2FA back on.
+* **Check and repair an account** (run from the project folder, uses the same `.env`/database as the app):
+  ```
+  python -m tools.account list                      # all accounts and what is verified
+  python -m tools.account check you@example.com     # asks for the password: CORRECT / WRONG, plus what login will do on this server
+  python -m tools.account verify you@example.com    # mark the email (and phone) verified
+  python -m tools.account set-password you@example.com
+  ```
+
 ## Security properties
 * 6-digit code from `secrets`; only an HMAC (keyed with `SECRET_KEY`, bound to the challenge id) is stored; compared in constant time; single use.
 * Expires after `OTP_TTL` (5 min); `OTP_MAX_ATTEMPTS` (5) wrong guesses burn it; resend cooldown 30 s, max 3 resends (each resets the attempts).

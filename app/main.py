@@ -27,7 +27,9 @@ STATIC = Path(__file__).resolve().parent.parent / "static"
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
-    if not (notify.email_configured() or notify.sms_configured() or config.AUTH_DEV_MODE):
+    if not config.AUTH_REQUIRE_2FA:
+        log.warning("AUTH_REQUIRE_2FA=0: two-step verification is OFF; accounts sign in with email/phone + password only.")
+    elif not (notify.email_configured() or notify.sms_configured() or config.AUTH_DEV_MODE):
         log.warning("Two-step verification cannot send codes: no SMTP_*/TWILIO_* settings and AUTH_DEV_MODE is off, so sign-up and "
                     "login will be refused. For localhost set AUTH_DEV_MODE=1 (run.bat does); for real use configure SMTP_*/TWILIO_*.")
     resumed = tracking.resume_all()  # orders that were mid-delivery when the server last stopped
@@ -116,12 +118,13 @@ def signup(body: Signup, request: Request):
         raise HTTPException(422, "Add a phone number to receive the code by SMS.")
     with SessionLocal() as db:
         user = db.scalar(select(User).where(User.email == email))
-        if user and (user.email_verified or user.phone_verified):
+        # With 2FA off nothing is ever "verified", so an existing account must NEVER be overwritten (that would be a takeover).
+        if user and (not config.AUTH_REQUIRE_2FA or user.email_verified or user.phone_verified):
             raise HTTPException(409, "An account with this email already exists. Please log in.")
         if phone:
             other = db.scalar(select(User).where(User.phone == phone))
             if other and (not user or other.id != user.id):
-                if other.phone_verified or other.email_verified:
+                if not config.AUTH_REQUIRE_2FA or other.phone_verified or other.email_verified:
                     raise HTTPException(409, "That phone number is already registered. Please log in.")
                 other.phone = None  # an abandoned, never-verified sign-up: release the number
                 db.flush()
@@ -135,6 +138,8 @@ def signup(body: Signup, request: Request):
             db.commit()
         except IntegrityError:
             raise HTTPException(409, "An account with this email already exists. Please log in.")
+        if not config.AUTH_REQUIRE_2FA:  # credentials-only install: the account is created and the session starts now
+            return {"token": security.make_token(user.id, mfa=False), "user": _public(user)}
         try:
             ch, code, via = tf.issue(db, user, "signup", body.channel)
         except tf.AuthError as e:
@@ -158,13 +163,16 @@ def login(body: Login, request: Request):
             user = db.scalar(select(User).where(User.email == ident.lower()))
         else:
             phone = contacts.normalize_phone(ident)
-            if phone:
-                user = db.scalar(select(User).where(User.phone == phone, User.phone_verified == True))  # noqa: E712
+            if phone:  # a phone is a valid login id once verified (2FA on); with 2FA off nothing is verified, and numbers are unique
+                q = select(User).where(User.phone == phone)
+                user = db.scalar(q.where(User.phone_verified == True) if config.AUTH_REQUIRE_2FA else q)  # noqa: E712
         ok = security.verify_password(body.password, user.password_hash if user else _DUMMY_HASH) and user is not None
         if not ok:
             limiter.hit(lock, 5, 900)
             raise HTTPException(401, "Invalid email/phone or password")
         limiter.clear(lock)
+        if not config.AUTH_REQUIRE_2FA:  # credentials validated: that is the whole login on a credentials-only install
+            return {"token": security.make_token(user.id, mfa=False), "user": _public(user)}
         chans = tf.available_channels(user, "login")
         if not chans:
             raise _fail(tf.AuthError(503, "delivery not configured"), request)
@@ -213,7 +221,7 @@ def health():
 def get_config():
     return {"maps_key": config.BROWSER_KEY or None, "google_live": google.enabled(),
             "data_source": {"osm": "open-data"}.get(google.active_provider(), google.active_provider()),
-            "default_location": config.DEFAULT_LOCATION, "max_results": config.MAX_RESULTS, "delivery_fee_paise": config.DELIVERY_FEE_PAISE, "currency": "INR"}
+            "two_factor": config.AUTH_REQUIRE_2FA, "default_location": config.DEFAULT_LOCATION, "max_results": config.MAX_RESULTS, "delivery_fee_paise": config.DELIVERY_FEE_PAISE, "currency": "INR"}
 
 
 @app.get("/api/restaurants", dependencies=[Depends(limit("search", 60))])

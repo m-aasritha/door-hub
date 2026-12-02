@@ -451,11 +451,14 @@ function openAuth(mode = "login") {
 function setMode(m) {
   auth.mode = m; const su = m === "signup";
   $("#auth-title").textContent = su ? "Create your account" : "Log in";
-  $("#auth-sub").textContent = su ? "We'll send a one-time code to verify your email or phone." : "Enter your details — we'll then send you a one-time code.";
+  const two = state.cfg.two_factor !== false;
+  $("#auth-sub").textContent = su ? (two ? "We'll send a one-time code to verify your email or phone." : "Create your account with your email and a password.")
+                                  : (two ? "Enter your details — we'll then send you a one-time code." : "Enter your email or phone number and password.");
+  $("#channel-pick").dataset.off = two ? "" : "1";
   form().querySelectorAll("[data-signup]").forEach((i) => { i.hidden = !su; });
   form().querySelectorAll("[data-login]").forEach((i) => { i.hidden = su; });
   field("password").autocomplete = su ? "new-password" : "current-password";
-  $("#channel-pick").hidden = !su; updateChannelPick();
+  $("#channel-pick").hidden = !su || state.cfg.two_factor === false; updateChannelPick();
   $("#auth-switch").textContent = su ? "Have an account? Log in" : "Need an account? Sign up";
   $("#auth-submit").textContent = "Continue";
 }
@@ -498,15 +501,19 @@ async function authStep1() {
     body.identifier = v("identifier");
   }
   if (body.password.length < 6) return authError("Your password must be at least 6 characters.");
-  showChallenge(await api(su ? "/api/auth/signup" : "/api/auth/login", { method: "POST", body }));
+  const res = await api(su ? "/api/auth/signup" : "/api/auth/login", { method: "POST", body });
+  if (res.token) return finishAuth(res);  // two-step verification is off on this server: credentials were enough
+  showChallenge(res);
+}
+async function finishAuth(res) {
+  state.token = res.token; state.user = res.user; store.set("token", res.token);
+  $("#auth-dialog").close(); showStep(1); renderAuth(); await loadOrders();
+  if (state.pendingCheckout) { state.pendingCheckout = false; checkout(); }
 }
 async function authStep2() {
   const code = field("code").value.replace(/\D/g, "");
   if (code.length !== 6) return authError("Enter the 6-digit code.");
-  const res = await api("/api/auth/verify", { method: "POST", body: { challenge_id: auth.ch.challenge_id, code } });
-  state.token = res.token; state.user = res.user; store.set("token", res.token);
-  $("#auth-dialog").close(); showStep(1); renderAuth(); await loadOrders();
-  if (state.pendingCheckout) { state.pendingCheckout = false; checkout(); }
+  await finishAuth(await api("/api/auth/verify", { method: "POST", body: { challenge_id: auth.ch.challenge_id, code } }));
 }
 form().onsubmit = async (e) => {
   e.preventDefault(); authError("");

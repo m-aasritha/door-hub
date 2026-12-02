@@ -25,9 +25,9 @@ def verify_password(password: str, stored: str) -> bool:
     return hmac.compare_digest(dk.hex(), dk_hex)
 
 
-def make_token(user_id: int) -> str:
-    """Session token. Only issued after BOTH steps (password + one-time code), which the `mfa` claim records."""
-    return jwt.encode({"sub": str(user_id), "mfa": True, "exp": int(time.time()) + 7 * 86400},
+def make_token(user_id: int, mfa: bool = True) -> str:
+    """Session token. `mfa` records whether the one-time-code step was completed (False only when AUTH_REQUIRE_2FA=0)."""
+    return jwt.encode({"sub": str(user_id), "mfa": mfa, "exp": int(time.time()) + 7 * 86400},
                       config.SECRET_KEY, algorithm="HS256")
 
 
@@ -36,7 +36,7 @@ def read_token(token: str) -> int | None:
     verification existed) are rejected, so everyone signs in again through the new flow."""
     try:
         data = jwt.decode(token, config.SECRET_KEY, algorithms=["HS256"])
-        if data.get("mfa") is not True:
+        if data.get("mfa") is not True and config.AUTH_REQUIRE_2FA:  # password-only tokens stop working once 2FA is required again
             return None
         return int(data["sub"])
     except (jwt.PyJWTError, KeyError, ValueError, TypeError):

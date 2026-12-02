@@ -168,6 +168,29 @@ async function waitUp(port, ms = 20000) { const t0 = Date.now();
     await p.context().close();
   }
 
+  // ---- credentials-only install (AUTH_REQUIRE_2FA=0, no email/SMS provider, no dev mode): validate email/phone + password, no code step
+  {
+    server(8789, { OPEN_DATA: '0', AUTH_REQUIRE_2FA: '0', AUTH_DEV_MODE: '0' }, 'cred'); await waitUp(8789);
+    const p = await page(375, 812, 'cred', { allow: /api\/auth/ }); await p.goto('http://127.0.0.1:8789/'); await p.waitForSelector('.card:not(.skeleton)');
+    await p.click('#login-open'); await p.waitForSelector('#auth-dialog[open]');
+    ok('credentials-only: dialog says "email or phone and password" (no code mentioned)', /password/i.test(await p.innerText('#auth-sub')) && !/code/i.test(await p.innerText('#auth-sub')));
+    await p.click('#auth-switch'); ok('credentials-only: no channel (email/SMS) choice shown', await p.locator('#channel-pick').isHidden());
+    await p.fill('[name=name]', 'Ravi'); await p.fill('[name=email]', 'ravi-cred@x.co'); await p.fill('[name=phone]', '98765 00303'); await p.fill('[name=password]', 'secret1'); await p.click('#auth-submit');
+    await p.waitForFunction(() => /Hi, Ravi/.test(document.querySelector('#auth-area').textContent), null, { timeout: 8000 });
+    ok('credentials-only: sign-up logs in immediately (no code step)', await p.locator('#step-code').isHidden());
+    await p.click('#logout'); await p.click('#login-open');
+    await p.fill('[name=identifier]', 'ravi-cred@x.co'); await p.fill('[name=password]', 'wrong-pass'); await p.click('#auth-submit');
+    await p.waitForFunction(() => /Invalid email\/phone or password/.test(document.querySelector('#auth-error').textContent));
+    ok('credentials-only: wrong password rejected with a clear message', await p.locator('#step-credentials').isVisible() && await p.locator('#logout').count() === 0);
+    await p.fill('[name=password]', 'secret1'); await p.click('#auth-submit');
+    await p.waitForFunction(() => /Hi, Ravi/.test(document.querySelector('#auth-area').textContent), null, { timeout: 8000 });
+    ok('credentials-only: correct email + password logs in directly', await p.locator('#step-code').isHidden());
+    await p.click('#logout'); await p.click('#login-open'); await p.fill('[name=identifier]', '9876500303'); await p.fill('[name=password]', 'secret1'); await p.click('#auth-submit');
+    await p.waitForFunction(() => /Hi, Ravi/.test(document.querySelector('#auth-area').textContent), null, { timeout: 8000 });
+    ok('credentials-only: phone number + password also logs in', true);
+    await p.context().close();
+  }
+
   // ---- order + tracking on desktop & phone (SVG map), reconnect, restart-resume
   for (const [w, h, label] of [[1280, 860, 'desktop'], [375, 812, 'phone']]) {
     const p = await page(w, h, `track-${label}`, { allow: /orders|ws/ });
