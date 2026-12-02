@@ -28,7 +28,7 @@ STATIC = Path(__file__).resolve().parent.parent / "static"
 async def lifespan(_: FastAPI):
     init_db()
     if not config.AUTH_REQUIRE_2FA:
-        log.warning("AUTH_REQUIRE_2FA=0: two-step verification is OFF; accounts sign in with email/phone + password only.")
+        log.info("Sign-in uses email/phone + password only (set AUTH_REQUIRE_2FA=1 to add a one-time code step).")
     elif not (notify.email_configured() or notify.sms_configured() or config.AUTH_DEV_MODE):
         log.warning("Two-step verification cannot send codes: no SMTP_*/TWILIO_* settings and AUTH_DEV_MODE is off, so sign-up and "
                     "login will be refused. For localhost set AUTH_DEV_MODE=1 (run.bat does); for real use configure SMTP_*/TWILIO_*.")

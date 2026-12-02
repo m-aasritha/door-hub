@@ -125,3 +125,27 @@ def test_account_tool_edge_cases(monkeypatch):
     code, text = run(["list"])
     assert code == 0 and "cr_cli2@x.co" in text and "account(s)" in text
     assert run([])[0] == 2 and run(["bogus"])[0] == 2 and run(["check"])[0] == 2
+
+
+def test_default_install_needs_no_configuration_to_log_in(tmp_path):
+    """With NO auth settings at all (no env vars, no provider) sign-up and login are credentials-only - the out-of-the-box behaviour."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    if (root / ".env").exists():
+        pytest.skip("a local .env may configure auth")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("AUTH_", "SMTP_", "TWILIO_", "OTP_"))}
+    env.update(DATABASE_URL=f"sqlite:///{tmp_path}/default.db", OPEN_DATA="0", SECRET_KEY="x" * 40)
+    code = ("from fastapi.testclient import TestClient; from app.main import app\n"
+            "with TestClient(app) as c:\n"
+            " r=c.post('/api/auth/signup',json={'name':'D','email':'d@x.co','password':'secret1'}).json()\n"
+            " assert 'token' in r and 'step' not in r, r\n"
+            " l=c.post('/api/auth/login',json={'identifier':'d@x.co','password':'secret1'}).json()\n"
+            " assert 'token' in l, l\n"
+            " assert c.post('/api/auth/login',json={'identifier':'d@x.co','password':'nope-nope'}).status_code==401\n"
+            " assert c.get('/api/config').json()['two_factor'] is False\n"
+            "print('OK')")
+    out = subprocess.run([sys.executable, "-W", "ignore", "-c", code], cwd=root, env=env, capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0 and "OK" in out.stdout, out.stderr[-600:]

@@ -27,6 +27,7 @@ def _reset_state(monkeypatch):
     tracking.hub.reset()
     monkeypatch.setattr(config, "RATE_LIMIT", True)
     monkeypatch.setattr(config, "AUTH_DEV_MODE", True)
+    monkeypatch.setattr(config, "AUTH_REQUIRE_2FA", True)   # the code-step tests exercise the optional two-step mode; others opt out
     monkeypatch.setattr(config, "OTP_RESEND_COOLDOWN", 0)
     yield
     tracking.hub.reset()

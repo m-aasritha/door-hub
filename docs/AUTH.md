@@ -1,6 +1,9 @@
-# Two-step sign-up and login
+# Sign-up, login and the optional two-step code
 
-Both flows are password **then** a one-time code sent to the user's email or phone. A session token is issued only after the code is accepted.
+**Default:** `POST /api/auth/signup` and `POST /api/auth/login` validate email-or-phone + password and return the session token immediately. Nothing to configure.
+
+**Optional two-step mode (`AUTH_REQUIRE_2FA=1`):** both flows become password **then** a one-time code sent to the user's email or phone, and a session token is issued only
+after the code is accepted. The rest of this page describes that mode.
 
 ```
 Sign-up   POST /api/auth/signup  {name, email, phone?, password, channel: email|sms}  → {step:"verify", challenge_id, channel, sent_to:"r***@x.co"…}
@@ -21,11 +24,9 @@ A phone can be used to **log in** only once it has been verified (by an SMS sign
 
 With nothing configured and dev mode off, sign-up/login answer **503 "Verification messages aren't set up"** — the server never silently skips the second factor.
 
-## Can't get in? Credentials-only mode and the account tool
-* **Credentials-only mode:** set `AUTH_REQUIRE_2FA=0` in `.env` and restart. Sign-up and login then validate email-or-phone + password and start the session
-  immediately (no code). Intended for a private/local install with no email/SMS provider. Wrong passwords are still rejected, five failures still lock the account for
-  15 minutes, existing accounts can never be overwritten by a new sign-up, and the server logs a warning at startup. Sessions issued this way stop working if you later
-  turn 2FA back on.
+## Credentials-only mode (the default) and the account tool
+* **Credentials-only** is what you get with no settings. Wrong passwords are rejected, five failures lock the account for 15 minutes, a phone number works as a login id,
+  and an existing account can never be overwritten by a new sign-up. Sessions issued this way stop working if you later set `AUTH_REQUIRE_2FA=1`.
 * **Check and repair an account** (run from the project folder, uses the same `.env`/database as the app):
   ```
   python -m tools.account list                      # all accounts and what is verified

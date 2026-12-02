@@ -15,7 +15,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'doorhub-e2e-'));
 
 function server(port, env, db = 'main') {
   const p = spawn(PY, ['-m', 'uvicorn', 'app.main:app', '--port', String(port)], { cwd: ROOT, stdio: 'ignore',
-    env: { ...process.env, NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost', DATABASE_URL: `sqlite:///${tmp}/${db}.db`, SIM_SPEED: '10', RATE_LIMIT: '0', AUTH_DEV_MODE: '1', OTP_RESEND_COOLDOWN: '0', ...env } });
+    env: { ...process.env, NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost', DATABASE_URL: `sqlite:///${tmp}/${db}.db`, SIM_SPEED: '10', RATE_LIMIT: '0', AUTH_REQUIRE_2FA: '1', AUTH_DEV_MODE: '1', OTP_RESEND_COOLDOWN: '0', ...env } });
   procs.push(p); return p;
 }
 function aux(cmdArgs) { const p = spawn(PY, cmdArgs, { cwd: ROOT, stdio: 'ignore', env: { ...process.env, NO_PROXY: '127.0.0.1,localhost' } }); procs.push(p); return p; }
@@ -41,8 +41,11 @@ async function waitUp(port, ms = 20000) { const t0 = Date.now();
   const clipped = (p, sel) => p.evaluate((s) => [...document.querySelectorAll(s)].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.right > innerWidth + 1 || r.left < -1); }).length, sel);
 // Two-step sign-up: details -> one-time code. Servers run with AUTH_DEV_MODE=1, so the code is shown in the dialog.
   const devCode = async (p) => { await p.waitForSelector('#step-code:not([hidden])', { timeout: 10000 }); return (await p.innerText('#dev-code')).match(/\b(\d{6})\b/)[1]; };
+  // Adaptive: if the server asks for a code (two-step mode) enter it, otherwise the credentials alone log you in.
   const signup = async (p, email, phone) => { await p.click('#auth-switch'); await p.fill('[name=name]', 'Ravi'); await p.fill('[name=email]', email); if (phone) await p.fill('[name=phone]', phone);
-    await p.fill('[name=password]', 'secret1'); await p.click('#auth-submit'); await p.fill('[name=code]', await devCode(p)); };  // 6th digit auto-submits
+    await p.fill('[name=password]', 'secret1'); await p.click('#auth-submit');
+    const step = await Promise.race([p.waitForSelector('#step-code:not([hidden])', { timeout: 10000 }).then(() => 'code'), p.waitForFunction(() => /Hi, /.test(document.querySelector('#auth-area').textContent), null, { timeout: 10000 }).then(() => 'in')]);
+    if (step === 'code') await p.fill('[name=code]', await devCode(p)); };  // 6th digit auto-submits
 
   // ================= A. demo catalog server =================
   server(8781, { OPEN_DATA: '0' }); await waitUp(8781);
@@ -168,16 +171,17 @@ async function waitUp(port, ms = 20000) { const t0 = Date.now();
     await p.context().close();
   }
 
-  // ---- credentials-only install (AUTH_REQUIRE_2FA=0, no email/SMS provider, no dev mode): validate email/phone + password, no code step
+  // ---- DEFAULT install (nothing configured: no email/SMS provider, no dev mode): validate email/phone + password, no code step
   {
-    server(8789, { OPEN_DATA: '0', AUTH_REQUIRE_2FA: '0', AUTH_DEV_MODE: '0' }, 'cred'); await waitUp(8789);
+    // '' = not configured: this is the default install
+    server(8789, { OPEN_DATA: '0', AUTH_REQUIRE_2FA: '', AUTH_DEV_MODE: '' }, 'cred'); await waitUp(8789);
     const p = await page(375, 812, 'cred', { allow: /api\/auth/ }); await p.goto('http://127.0.0.1:8789/'); await p.waitForSelector('.card:not(.skeleton)');
     await p.click('#login-open'); await p.waitForSelector('#auth-dialog[open]');
     ok('credentials-only: dialog says "email or phone and password" (no code mentioned)', /password/i.test(await p.innerText('#auth-sub')) && !/code/i.test(await p.innerText('#auth-sub')));
     await p.click('#auth-switch'); ok('credentials-only: no channel (email/SMS) choice shown', await p.locator('#channel-pick').isHidden());
     await p.fill('[name=name]', 'Ravi'); await p.fill('[name=email]', 'ravi-cred@x.co'); await p.fill('[name=phone]', '98765 00303'); await p.fill('[name=password]', 'secret1'); await p.click('#auth-submit');
     await p.waitForFunction(() => /Hi, Ravi/.test(document.querySelector('#auth-area').textContent), null, { timeout: 8000 });
-    ok('credentials-only: sign-up logs in immediately (no code step)', await p.locator('#step-code').isHidden());
+    ok('default install: sign-up logs in immediately (no code step)', await p.locator('#step-code').isHidden());
     await p.click('#logout'); await p.click('#login-open');
     await p.fill('[name=identifier]', 'ravi-cred@x.co'); await p.fill('[name=password]', 'wrong-pass'); await p.click('#auth-submit');
     await p.waitForFunction(() => /Invalid email\/phone or password/.test(document.querySelector('#auth-error').textContent));

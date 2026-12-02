@@ -1,7 +1,7 @@
 // In-browser mock of the Door Hub API + WebSocket so the UI runs from a single HTML file (no server).
 (() => {
   const DATA = __DATA__;
-  const FEE = 3500, KEY = "demo-token-";
+  const FEE = 3500, KEY = "demo-token-", TWO_FACTOR = false;  // like the real server's default: credentials are enough (flip to demo the code step)
   const users = {}, orders = []; let uid = 0, oid = 0;
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   const hav = (a, b) => { const R = 6371000, r = Math.PI / 180, dp = (b[0] - a[0]) * r, dl = (b[1] - a[1]) * r;
@@ -48,15 +48,17 @@
       if (b.phone && !phone) return json({ detail: "Enter a valid phone number, e.g. +91 98765 43210." }, 422);
       if (b.channel === "sms" && !phone) return json({ detail: "Add a phone number to receive the code by SMS." }, 422);
       let u = Object.values(users).find((x) => x.email === email);
-      if (u && (u.ev || u.pv)) return json({ detail: "An account with this email already exists. Please log in." }, 409);
-      if (Object.values(users).some((x) => x.phone && x.phone === phone && x.id !== u?.id && (x.ev || x.pv))) return json({ detail: "That phone number is already registered. Please log in." }, 409);
+      if (u && (!TWO_FACTOR || u.ev || u.pv)) return json({ detail: "An account with this email already exists. Please log in." }, 409);
+      if (Object.values(users).some((x) => x.phone && x.phone === phone && x.id !== u?.id && (!TWO_FACTOR || x.ev || x.pv))) return json({ detail: "That phone number is already registered. Please log in." }, 409);
       if (!u) u = users[++uid] = { id: uid, email }; Object.assign(u, { name: (b.name || "").trim() || "Customer", phone, pw: b.password, ev: false, pv: false });
+      if (!TWO_FACTOR) return json({ token: KEY + u.id, user: pub(u) });
       return json(describe(start(u, "signup", b.channel || "email"), u));
     }
     if (path === "/api/auth/login") {
       const ident = (b.identifier || b.email || "").trim().toLowerCase(), ph = ident.includes("@") ? null : normPhone(ident);
-      const u = Object.values(users).find((x) => (ident.includes("@") ? x.email === ident : ph && x.phone === ph && x.pv));
+      const u = Object.values(users).find((x) => (ident.includes("@") ? x.email === ident : ph && x.phone === ph && (x.pv || !TWO_FACTOR)));
       if (!u || u.pw !== b.password) return json({ detail: "Invalid email/phone or password" }, 401);
+      if (!TWO_FACTOR) return json({ token: KEY + u.id, user: pub(u) });
       const ok = chans(u, "login"); const ch = ok.includes(b.channel) ? b.channel : (u.pv && !u.ev && ok.includes("sms") ? "sms" : "email");
       return json(describe(start(u, "login", ch), u));
     }
@@ -86,7 +88,7 @@
     if (!p.startsWith("/api/") && !p.includes("/api/")) return realFetch(url, opts);
     const path = p.slice(p.indexOf("/api/"));
     await new Promise((r) => setTimeout(r, 120));
-    if (path === "/api/config") return json({ maps_key: null, google_live: false, data_source: "demo", default_location: DATA.default_location, max_results: 40, delivery_fee_paise: FEE, currency: "INR" });
+    if (path === "/api/config") return json({ maps_key: null, google_live: false, data_source: "demo", default_location: DATA.default_location, two_factor: TWO_FACTOR, max_results: 40, delivery_fee_paise: FEE, currency: "INR" });
     if (path === "/api/restaurants") { const lat = +u.searchParams.get("lat"), lng = +u.searchParams.get("lng");
       return json(DATA.restaurants.map((r) => ({ ...r, distance_m: Math.round(hav([lat, lng], [r.lat, r.lng])) })).sort((x, y) => x.distance_m - y.distance_m)
         .slice(0, +u.searchParams.get("limit") || 40)); }

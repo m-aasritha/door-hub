@@ -31,10 +31,9 @@ See [docs/DRAWBACKS.md](docs/DRAWBACKS.md) for known limitations.
 `MAX_RESULTS` (default 40, max 100) caps results per search, and `/api/restaurants?limit=N` overrides it per request. Sources cap themselves too:
 Google Nearby returns at most 20, Foursquare 50, Overpass up to 60. The curated demo catalog is always the five Vijayawada venues.
 
-## Two-step sign-up / login
-Password **then** a one-time code by email or SMS (`docs/AUTH.md`). Locally it works out of the box: `run.sh`/`run.bat` turn on `AUTH_DEV_MODE`, so the code is shown in the dialog.
-For real delivery set `SMTP_*` (email) and/or `TWILIO_*` (SMS) in `.env` and leave `AUTH_DEV_MODE` off. With neither configured and dev mode off, sign-up and login refuse
-(503) rather than skip the second factor. To sign in with just email/phone + password instead (private installs), set `AUTH_REQUIRE_2FA=0`; to check or repair an account run `python -m tools.account check you@example.com`.
+## Sign-up / login
+Sign up with name, email, password (phone optional); log in with **email or phone number + password**. That is the whole flow by default: the credentials are validated and
+you're in, with nothing to configure. An **optional** second step (a one-time code by email or SMS) is available with `AUTH_REQUIRE_2FA=1` — see `docs/AUTH.md`. To check or repair an account run `python -m tools.account check you@example.com`.
 
 ## Currency
 All money is stored and computed as integer **paise** (₹110 = 11000) and shown as ₹110 / ₹110.50 with Indian digit grouping.

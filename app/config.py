@@ -107,9 +107,9 @@ PLACES_PROVIDER = os.environ.get("PLACES_PROVIDER", "auto").strip().lower()
 # ---- two-step verification (one-time codes by email or SMS) ----
 # AUTH_DEV_MODE=1 prints codes to the server log AND returns them in the API response so you can try the flow on localhost
 # without an email/SMS provider. NEVER enable it on a public server: it defeats the second factor.
-# AUTH_REQUIRE_2FA=0 turns the second step OFF: sign-up/login then validate email-or-phone + password only and issue the session
-# immediately. Use it for a private/local install that cannot send email or SMS. Default ON (recommended for anything public).
-AUTH_REQUIRE_2FA = _flag("AUTH_REQUIRE_2FA", True)
+# Sign-up/login validate email-or-phone + password and start the session straight away (the default: nothing to configure).
+# AUTH_REQUIRE_2FA=1 adds the optional second step: a one-time code sent by email/SMS (needs SMTP_*/TWILIO_* or AUTH_DEV_MODE=1).
+AUTH_REQUIRE_2FA = _flag("AUTH_REQUIRE_2FA", False)
 AUTH_DEV_MODE = _flag("AUTH_DEV_MODE", False)
 OTP_TTL = int(_num("OTP_TTL", 300, 30, 3600, cast=int))                  # seconds a code stays valid
 OTP_MAX_ATTEMPTS = int(_num("OTP_MAX_ATTEMPTS", 5, 1, 20, cast=int))     # wrong guesses before the code is burned
