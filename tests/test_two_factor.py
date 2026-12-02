@@ -310,7 +310,8 @@ def test_unconfigured_server_without_dev_mode_refuses_instead_of_skipping_2fa(mo
     monkeypatch.setattr(config, "AUTH_DEV_MODE", False)
     with TestClient(app) as c:
         r = signup_step(c, "tf_nodev@x.co")
-        assert r.status_code == 503 and "aren't set up" in r.json()["detail"] and "dev_code" not in r.text
+        assert r.status_code == 503 and r.json()["detail"] == "We can't send verification codes right now. Please try again later."
+        assert "dev_code" not in r.text and ".env" not in r.text and "SMTP" not in r.text   # customers never see setup details
         with SessionLocal() as db:   # no live challenge was left behind
             assert not db.scalars(select(AuthChallenge).where(AuthChallenge.destination == "tf_nodev@x.co", AuthChallenge.consumed == False)).all()  # noqa: E712
 
@@ -364,3 +365,20 @@ def test_migration_upgrades_an_old_users_table_in_place(tmp_path, monkeypatch):
         cx.execute(text("UPDATE users SET phone='+911' WHERE email='a@x.co'"))
         with pytest.raises(Exception):
             cx.execute(text("UPDATE users SET phone='+911' WHERE email='b@x.co'"))  # unique index in place
+
+
+def test_503_message_helps_a_developer_on_localhost_but_not_a_public_visitor(monkeypatch):
+    monkeypatch.setattr(config, "AUTH_DEV_MODE", False)
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 50000)) as c:
+        local = signup_step(c, "tf_local@x.co")
+        assert local.status_code == 503 and "run.bat" in local.json()["detail"] and "AUTH_DEV_MODE=1" in local.json()["detail"]
+        # behind a proxy (forwarded headers) or with a real hostname it is NOT treated as localhost
+        proxied = c.post("/api/auth/signup", headers={"X-Forwarded-For": "203.0.113.9"}, json={"name": "T", "email": "tf_prox@x.co", "password": "secret1"})
+        assert proxied.status_code == 503 and "run.bat" not in proxied.text
+        assert c.post("/api/auth/signup", headers={"Host": "doorhub.example.com"}, json={"name": "T", "email": "tf_host@x.co", "password": "secret1"}).json()["detail"].startswith("We can't send")
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 50000)) as c:
+        monkeypatch.setattr(config, "AUTH_DEV_MODE", True)
+        register(c, "tf_loginhint@x.co")
+        monkeypatch.setattr(config, "AUTH_DEV_MODE", False)
+        r = c.post("/api/auth/login", json={"identifier": "tf_loginhint@x.co", "password": "secret1"})
+        assert r.status_code == 503 and "run.bat" in r.json()["detail"]

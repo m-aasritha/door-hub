@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from . import config, contacts, google, security, tracking
+from . import config, contacts, google, notify, security, tracking
 from . import twofactor as tf
 from .db import Order, SessionLocal, User, init_db
 from .menu import menu_for
@@ -27,6 +27,9 @@ STATIC = Path(__file__).resolve().parent.parent / "static"
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    if not (notify.email_configured() or notify.sms_configured() or config.AUTH_DEV_MODE):
+        log.warning("Two-step verification cannot send codes: no SMTP_*/TWILIO_* settings and AUTH_DEV_MODE is off, so sign-up and "
+                    "login will be refused. For localhost set AUTH_DEV_MODE=1 (run.bat does); for real use configure SMTP_*/TWILIO_*.")
     resumed = tracking.resume_all()  # orders that were mid-delivery when the server last stopped
     if resumed:
         log.info("resumed %d in-flight order(s)", resumed)
@@ -64,8 +67,25 @@ class Resend(BaseModel):
     channel: Literal["email", "sms"] | None = None
 
 
-def _fail(e: tf.AuthError) -> HTTPException:
-    return HTTPException(e.status, e.detail, headers={"Retry-After": str(e.retry_after)} if e.retry_after else None)
+LOCAL_HINT = ("Verification codes aren't set up. Running on your own computer? Start the app with run.bat (or run.sh), or set "
+              "AUTH_DEV_MODE=1 in .env and restart, to see codes on screen. To send real codes, set SMTP_* / TWILIO_* in .env.")
+PUBLIC_MSG = "We can't send verification codes right now. Please try again later."
+
+
+def _is_local(request: Request) -> bool:
+    """True only for a browser talking straight to a server on the same machine (loopback address, localhost Host header,
+    no proxy headers). Used just to decide how helpful an error message may be; it never unlocks anything."""
+    host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]").lower() if not (request.headers.get("host") or "").startswith("[") \
+        else (request.headers.get("host") or "").split("]")[0].strip("[]").lower()
+    return bool(request.client and request.client.host in ("127.0.0.1", "::1") and host in ("localhost", "127.0.0.1", "::1")
+                and not any(h in request.headers for h in ("x-forwarded-for", "forwarded", "x-real-ip")))
+
+
+def _fail(e: tf.AuthError, request: Request | None = None) -> HTTPException:
+    detail = e.detail
+    if e.status == 503:  # delivery not configured: tell a developer how to fix it, tell a customer nothing technical
+        detail = LOCAL_HINT if request is not None and _is_local(request) else PUBLIC_MSG
+    return HTTPException(e.status, detail, headers={"Retry-After": str(e.retry_after)} if e.retry_after else None)
 
 
 def current_user(authorization: str = Header(default="")) -> User:
@@ -86,7 +106,7 @@ _DUMMY_HASH = security.hash_password("not-a-real-password")  # lets unknown acco
 
 
 @app.post("/api/auth/signup", dependencies=[Depends(limit("auth", 20))])
-def signup(body: Signup):
+def signup(body: Signup, request: Request):
     """Step 1 of sign-up: create the (unverified) account and send a code. The session starts only after /api/auth/verify."""
     email = body.email.lower().strip()
     phone = contacts.normalize_phone(body.phone) if body.phone and body.phone.strip() else None
@@ -118,12 +138,12 @@ def signup(body: Signup):
         try:
             ch, code, via = tf.issue(db, user, "signup", body.channel)
         except tf.AuthError as e:
-            raise _fail(e)
+            raise _fail(e, request)
         return tf.describe(ch, user, via, code)
 
 
 @app.post("/api/auth/login", dependencies=[Depends(limit("auth", 20))])
-def login(body: Login):
+def login(body: Login, request: Request):
     """Step 1 of login: check the password, then send a code. No session is issued here."""
     ident = (body.identifier or body.email or "").strip()
     if not ident:
@@ -147,34 +167,34 @@ def login(body: Login):
         limiter.clear(lock)
         chans = tf.available_channels(user, "login")
         if not chans:
-            raise HTTPException(503, "Verification messages aren't set up on this server yet (see SMTP_*/TWILIO_* in .env).")
+            raise _fail(tf.AuthError(503, "delivery not configured"), request)
         channel = body.channel if body.channel in chans else ("sms" if user.phone_verified and not user.email_verified and "sms" in chans else chans[0])
         try:
             ch, code, via = tf.issue(db, user, "login", channel)
         except tf.AuthError as e:
-            raise _fail(e)
+            raise _fail(e, request)
         return tf.describe(ch, user, via, code)
 
 
 @app.post("/api/auth/verify", dependencies=[Depends(limit("verify", 20))])
-def verify_code(body: Verify):
+def verify_code(body: Verify, request: Request):
     """Step 2: the one-time code. Success completes sign-up/login and returns the session token."""
     with SessionLocal() as db:
         try:
             user = tf.verify(db, body.challenge_id, body.code)
         except tf.AuthError as e:
-            raise _fail(e)
+            raise _fail(e, request)
         return {"token": security.make_token(user.id), "user": _public(user)}
 
 
 @app.post("/api/auth/resend", dependencies=[Depends(limit("resend", 10))])
-def resend_code(body: Resend):
+def resend_code(body: Resend, request: Request):
     """New code for the same challenge (30 s cooldown, max 3), optionally switching between email and SMS."""
     with SessionLocal() as db:
         try:
             ch, user, code, via = tf.resend(db, body.challenge_id, body.channel)
         except tf.AuthError as e:
-            raise _fail(e)
+            raise _fail(e, request)
         return tf.describe(ch, user, via, code)
 
 
