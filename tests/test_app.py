@@ -1,6 +1,7 @@
 import os
 
 import pytest
+from helpers import register
 from fastapi.testclient import TestClient
 
 from app import google
@@ -19,9 +20,7 @@ def ws_login(ws, token):
 
 
 def signup(client, email="a@b.co"):
-    r = client.post("/api/auth/signup", json={"email": email, "name": "Ann", "password": "secret1"})
-    assert r.status_code == 200, r.text
-    return {"Authorization": f"Bearer {r.json()['token']}"}
+    return register(client, email, name="Ann")[1]
 
 
 def test_polyline_decode():
@@ -34,7 +33,7 @@ def test_auth_flow(client):
     h = signup(client)
     assert client.get("/api/me", headers=h).json()["name"] == "Ann"
     assert client.post("/api/auth/signup", json={"email": "a@b.co", "name": "x", "password": "secret1"}).status_code == 409
-    assert client.post("/api/auth/login", json={"email": "a@b.co", "password": "wrong"}).status_code == 401
+    assert client.post("/api/auth/login", json={"identifier": "a@b.co", "password": "wrong"}).status_code == 401
     assert client.get("/api/me").status_code == 401
 
 

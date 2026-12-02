@@ -103,3 +103,26 @@ FOURSQUARE_PREMIUM = _flag("FOURSQUARE_PREMIUM", True)
 FOURSQUARE_PROJECT_ID = os.environ.get("FOURSQUARE_PROJECT_ID", "door-hub")  # ?ref= value on venue links (attribution)
 # auto = google > foursquare > open-data > demo, first one that is configured. Or force: google|foursquare|osm|demo
 PLACES_PROVIDER = os.environ.get("PLACES_PROVIDER", "auto").strip().lower()
+
+# ---- two-step verification (one-time codes by email or SMS) ----
+# AUTH_DEV_MODE=1 prints codes to the server log AND returns them in the API response so you can try the flow on localhost
+# without an email/SMS provider. NEVER enable it on a public server: it defeats the second factor.
+AUTH_DEV_MODE = _flag("AUTH_DEV_MODE", False)
+OTP_TTL = int(_num("OTP_TTL", 300, 30, 3600, cast=int))                  # seconds a code stays valid
+OTP_MAX_ATTEMPTS = int(_num("OTP_MAX_ATTEMPTS", 5, 1, 20, cast=int))     # wrong guesses before the code is burned
+OTP_RESEND_COOLDOWN = int(_num("OTP_RESEND_COOLDOWN", 30, 0, 600, cast=int))
+OTP_MAX_RESENDS = int(_num("OTP_MAX_RESENDS", 3, 0, 10, cast=int))
+OTP_DEST_HOURLY_CAP = int(_num("OTP_DEST_HOURLY_CAP", 8, 1, 100, cast=int))  # codes per email/phone per hour (stops SMS pumping)
+DEFAULT_COUNTRY_CODE = os.environ.get("DEFAULT_COUNTRY_CODE", "+91").strip() or "+91"  # for numbers typed without a +
+# Email delivery (SMTP). Gmail example: smtp.gmail.com:587 + an app password.
+SMTP_HOST = os.environ.get("SMTP_HOST", "").strip()
+SMTP_PORT = int(_num("SMTP_PORT", 587, 1, 65535, cast=int))
+SMTP_USER = os.environ.get("SMTP_USER", "").strip()
+SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
+SMTP_FROM = os.environ.get("SMTP_FROM", "").strip() or SMTP_USER
+SMTP_SECURITY = os.environ.get("SMTP_SECURITY", "starttls").strip().lower()  # starttls | ssl | none
+# SMS delivery (Twilio). Use TWILIO_FROM (a Twilio number) or TWILIO_MESSAGING_SERVICE_SID.
+TWILIO_ACCOUNT_SID = os.environ.get("TWILIO_ACCOUNT_SID", "").strip()
+TWILIO_AUTH_TOKEN = os.environ.get("TWILIO_AUTH_TOKEN", "").strip()
+TWILIO_FROM = os.environ.get("TWILIO_FROM", "").strip()
+TWILIO_MESSAGING_SERVICE_SID = os.environ.get("TWILIO_MESSAGING_SERVICE_SID", "").strip()

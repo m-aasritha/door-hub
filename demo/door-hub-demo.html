@@ -164,6 +164,20 @@ input,select{font:inherit}
 
 main,.toolbar{min-width:0}
 
+/* two-step verification dialog */
+dialog{max-width:94vw}
+#auth-dialog{width:min(400px,94vw)}
+#auth-form input:not([type=radio]){margin-bottom:8px}
+#auth-form[hidden],#step-credentials[hidden],#step-code[hidden]{display:none}
+#auth-title{margin-bottom:2px}#auth-sub{margin:0 0 12px}
+.channels{border:1px solid var(--line);border-radius:8px;margin:0 0 8px;padding:6px 10px}.channels legend{font-size:.8rem;color:var(--mute);padding:0 4px}
+.channels label{display:flex;align-items:center;gap:8px;padding:3px 0;font-size:.92rem}.channels input{width:auto;margin:0}
+input.otp{font-size:1.6rem;letter-spacing:.5em;text-align:center;font-variant-numeric:tabular-nums;padding:10px}
+.devcode{background:#fff7e0;border:1px dashed #e0b44c;border-radius:8px;padding:8px 10px;font-size:.85rem;margin:4px 0 8px}
+#code-msg{margin:0 0 10px;overflow-wrap:anywhere}
+#auth-form .row button{flex:1 1 auto}
+@media(max-width:420px){#auth-dialog{padding:16px}input.otp{font-size:1.4rem;letter-spacing:.35em}}
+
 </style>
 </head>
 <body>
@@ -201,16 +215,33 @@ main,.toolbar{min-width:0}
   <div id="drawer-foot" hidden></div>
 </aside>
 
-<dialog id="auth-dialog">
-  <form id="auth-form">
+<dialog id="auth-dialog" aria-labelledby="auth-title">
+  <form id="auth-form" novalidate>
     <h3 id="auth-title">Log in</h3>
-    <input name="name" placeholder="Name" hidden autocomplete="name">
-    <input name="email" type="email" placeholder="Email" required autocomplete="email">
-    <input name="password" type="password" placeholder="Password (6+ chars)" required minlength="6" autocomplete="current-password">
+    <p id="auth-sub" class="meta"></p>
+    <div id="step-credentials">
+      <input name="name" placeholder="Full name" autocomplete="name" data-signup hidden>
+      <input name="identifier" placeholder="Email or phone number" autocomplete="username" data-login>
+      <input name="email" type="email" placeholder="Email address" autocomplete="email" data-signup hidden>
+      <input name="phone" type="tel" placeholder="Phone number (optional), e.g. +91 98765 43210" autocomplete="tel" data-signup hidden>
+      <input name="password" type="password" placeholder="Password (6+ characters)" autocomplete="current-password">
+      <fieldset id="channel-pick" class="channels" hidden>
+        <legend>Send my verification code by</legend>
+        <label><input type="radio" name="channel" value="email" checked> Email</label>
+        <label><input type="radio" name="channel" value="sms"> Text message (SMS)</label>
+      </fieldset>
+    </div>
+    <div id="step-code" hidden>
+      <p id="code-msg"></p>
+      <input name="code" class="otp" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" maxlength="6" placeholder="••••••" aria-label="6-digit verification code">
+      <p id="dev-code" class="devcode" hidden></p>
+      <div class="row"><button type="button" id="resend" class="ghost small">Resend code</button>
+        <button type="button" id="switch-channel" class="ghost small" hidden></button></div>
+    </div>
     <p id="auth-error" class="error" role="alert"></p>
-    <div class="row"><button type="submit">Continue</button>
-    <button type="button" id="auth-switch" class="ghost">Need an account?</button>
-    <button type="button" id="auth-cancel" class="ghost">Cancel</button></div>
+    <div class="row"><button type="submit" id="auth-submit">Continue</button>
+      <button type="button" id="auth-switch" class="ghost">Need an account?</button>
+      <button type="button" id="auth-cancel" class="ghost">Cancel</button></div>
   </form>
 </dialog>
 <script>
@@ -246,6 +277,56 @@ main,.toolbar{min-width:0}
       if (i++ < N) setTimeout(tick, 600); else emit("delivered", 0, route[N], false); }; tick(); }, 4500);
   }
 
+  // ---- two-step verification (mirrors the real API; codes are always shown because the demo has no email/SMS provider) ----
+  const challenges = {}, RESEND = 10;
+  const rnd = () => String(Math.floor(Math.random() * 1e6)).padStart(6, "0");
+  const mask = (ch, d) => ch === "sms" ? d.slice(0, 3) + "•".repeat(Math.max(3, d.length - 6)) + d.slice(-3) : d[0] + "***@" + d.split("@")[1];
+  const normPhone = (raw) => { if (!raw) return null; let s = raw.replace(/[\s().-]/g, ""); if (s.startsWith("00")) s = "+" + s.slice(2);
+    if (!s.startsWith("+")) { if (!/^\d+$/.test(s)) return null; s = "+91" + s.replace(/^0/, ""); } return /^\+[1-9]\d{7,14}$/.test(s) ? s : null; };
+  const pub = (u) => ({ id: u.id, name: u.name, email: u.email, phone: u.phone ? mask("sms", u.phone) : null, email_verified: !!u.ev, phone_verified: !!u.pv });
+  const chans = (u, purpose) => ["email", ...(u.phone && (purpose === "signup" || u.pv) ? ["sms"] : [])];
+  const describe = (c, u) => ({ step: "verify", challenge_id: c.id, purpose: c.purpose, channel: c.channel, sent_to: mask(c.channel, c.dest), expires_in: 300, resend_in: RESEND, channels: chans(u, c.purpose), dev_code: c.code });
+  const start = (u, purpose, channel) => { const c = { id: "c" + Math.random().toString(36).slice(2), uid: u.id, purpose, channel, dest: channel === "sms" ? u.phone : u.email, code: rnd(), attempts: 0, resends: 0, sent: Date.now(), done: false };
+    challenges[c.id] = c; return c; };
+  function authApi(path, b) {
+    if (path === "/api/auth/signup") {
+      const email = (b.email || "").toLowerCase().trim(), phone = normPhone(b.phone);
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ detail: "Enter a valid email address." }, 422);
+      if (b.phone && !phone) return json({ detail: "Enter a valid phone number, e.g. +91 98765 43210." }, 422);
+      if (b.channel === "sms" && !phone) return json({ detail: "Add a phone number to receive the code by SMS." }, 422);
+      let u = Object.values(users).find((x) => x.email === email);
+      if (u && (u.ev || u.pv)) return json({ detail: "An account with this email already exists. Please log in." }, 409);
+      if (Object.values(users).some((x) => x.phone && x.phone === phone && x.id !== u?.id && (x.ev || x.pv))) return json({ detail: "That phone number is already registered. Please log in." }, 409);
+      if (!u) u = users[++uid] = { id: uid, email }; Object.assign(u, { name: (b.name || "").trim() || "Customer", phone, pw: b.password, ev: false, pv: false });
+      return json(describe(start(u, "signup", b.channel || "email"), u));
+    }
+    if (path === "/api/auth/login") {
+      const ident = (b.identifier || b.email || "").trim().toLowerCase(), ph = ident.includes("@") ? null : normPhone(ident);
+      const u = Object.values(users).find((x) => (ident.includes("@") ? x.email === ident : ph && x.phone === ph && x.pv));
+      if (!u || u.pw !== b.password) return json({ detail: "Invalid email/phone or password" }, 401);
+      const ok = chans(u, "login"); const ch = ok.includes(b.channel) ? b.channel : (u.pv && !u.ev && ok.includes("sms") ? "sms" : "email");
+      return json(describe(start(u, "login", ch), u));
+    }
+    if (path === "/api/auth/verify") {
+      const c = challenges[b.challenge_id]; if (!c || c.done) return json({ detail: "This verification has ended. Please start again." }, 400);
+      if (c.attempts >= 5) { c.done = true; return json({ detail: "Too many incorrect attempts. Please start again." }, 429); }
+      c.attempts++;
+      if (String(b.code).trim() !== c.code) { const left = 5 - c.attempts; if (left <= 0) c.done = true;
+        return json({ detail: left > 0 ? `Incorrect code. ${left} attempt${left === 1 ? "" : "s"} left.` : "Too many incorrect attempts. Please start again." }, 400); }
+      c.done = true; const u = users[c.uid]; if (c.channel === "email") u.ev = true; else u.pv = true;
+      return json({ token: KEY + u.id, user: pub(u) });
+    }
+    if (path === "/api/auth/resend") {
+      const c = challenges[b.challenge_id]; if (!c || c.done) return json({ detail: "This verification has ended. Please start again." }, 400);
+      const u = users[c.uid], wait = RESEND - (Date.now() - c.sent) / 1000;
+      if (wait > 0) return json({ detail: `Please wait ${Math.ceil(wait)}s before requesting another code.` }, 429);
+      if (c.resends >= 3) return json({ detail: "You've requested too many codes. Please start again." }, 429);
+      if (b.channel && b.channel !== c.channel) { if (!chans(u, c.purpose).includes(b.channel)) return json({ detail: "That way of receiving a code isn't available for this account." }, 400); c.channel = b.channel; c.dest = b.channel === "sms" ? u.phone : u.email; }
+      c.code = rnd(); c.resends++; c.attempts = 0; c.sent = Date.now(); return json(describe(c, u));
+    }
+    return json({ detail: "Not found" }, 404);
+  }
+
   const realFetch = window.fetch.bind(window);
   window.fetch = async (url, opts = {}) => {
     const u = new URL(url, location.href), p = u.pathname, body = opts.body ? JSON.parse(opts.body) : null;
@@ -262,13 +343,9 @@ main,.toolbar{min-width:0}
     if (m) { const id = decodeURIComponent(m[1]), r = DATA.restaurants.find((x) => x.place_id === id);
       return r ? json({ restaurant: r, items: DATA.menus[id] }) : json({ detail: "Unknown restaurant" }, 404); }
     if (path === "/api/geocode") return json({ address: u.searchParams.get("address"), lat: 16.5062, lng: 80.6480, demo: true });
-    if (path === "/api/auth/signup" || path === "/api/auth/login") {
-      const email = (body.email || "").toLowerCase(); let usr = Object.values(users).find((x) => x.email === email);
-      if (path.endsWith("signup")) { if (usr) return json({ detail: "Email already registered" }, 409); usr = users[++uid] = { id: uid, email, name: body.name, pw: body.password }; }
-      else if (!usr || usr.pw !== body.password) return json({ detail: "Invalid email or password" }, 401);
-      return json({ token: KEY + usr.id, user: { id: usr.id, name: usr.name, email: usr.email } }); }
+    if (path.startsWith("/api/auth/")) return authApi(path, body);
     const usr = userFrom(opts);
-    if (path === "/api/me") return usr ? json({ id: usr.id, name: usr.name, email: usr.email }) : json({ detail: "Not authenticated" }, 401);
+    if (path === "/api/me") return usr ? json(pub(usr)) : json({ detail: "Not authenticated" }, 401);
     if (!usr) return json({ detail: "Not authenticated" }, 401);
     if (path === "/api/orders" && opts.method === "POST") {
       const r = DATA.restaurants.find((x) => x.place_id === body.place_id), cat = Object.fromEntries(DATA.menus[body.place_id].map((i) => [i.id, i]));
@@ -348,8 +425,8 @@ const hav = (a, b) => { const R = 6371000, r = Math.PI / 180, dp = (b.lat - a.la
   const h = Math.sin(dp / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dl / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
 const fmtKm = (m) => m < 950 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`;
 
-// ---------------------------------------------------------------- auth
-let signupMode = false;
+// ---------------------------------------------------------------- auth (two steps: password, then a one-time code by email or SMS)
+const auth = { mode: "login", step: 1, ch: null, timer: null };   // ch = the pending verification challenge from the server
 function renderAuth() {
   $("#auth-area").innerHTML = state.user
     ? `<span class="meta hello">Hi, ${esc(state.user.name)}</span><button class="ghost small" id="logout">Log out</button>`
@@ -357,32 +434,103 @@ function renderAuth() {
 }
 $("#auth-area").addEventListener("click", (e) => {  // delegated: no per-render listeners to leak or duplicate
   if (e.target.id === "logout") logout();
-  if (e.target.id === "login-open") $("#auth-dialog").showModal();
+  if (e.target.id === "login-open") openAuth("login");
 });
 function logout() {
   store.set("token", null); state.token = null; state.user = null; state.orders = []; state.cart = {};
   closeTracking(); renderAuth(); updateBadge();
   if (state.view === "orders" || state.view === "track" || state.view === "menu") closeDrawer();
 }
-function setMode(s) {
-  signupMode = s; $("#auth-title").textContent = s ? "Sign up" : "Log in";
-  const name = $("#auth-form [name=name]"); name.hidden = !s; name.required = s;
-  $("#auth-form [name=password]").autocomplete = s ? "new-password" : "current-password";
-  $("#auth-switch").textContent = s ? "Have an account?" : "Need an account?";
+const form = () => $("#auth-form");
+const field = (n) => form().elements[n];
+const authError = (m) => { $("#auth-error").textContent = m || ""; };
+function openAuth(mode = "login") {
+  setMode(mode); showStep(1); form().reset(); field("channel").value = "email"; authError("");
+  $("#auth-dialog").showModal(); (mode === "signup" ? field("name") : field("identifier")).focus();
 }
-$("#auth-switch").onclick = () => setMode(!signupMode);
-$("#auth-cancel").onclick = () => { state.pendingCheckout = false; $("#auth-dialog").close(); };
-$("#auth-form").onsubmit = async (e) => {
-  e.preventDefault(); $("#auth-error").textContent = "";
-  const btn = e.target.querySelector("button[type=submit]"); btn.disabled = true;
-  try {
-    const res = await api(signupMode ? "/api/auth/signup" : "/api/auth/login", { method: "POST", body: Object.fromEntries(new FormData(e.target)) });
-    state.token = res.token; state.user = res.user; store.set("token", res.token);
-    $("#auth-dialog").close(); renderAuth(); await loadOrders();
-    if (state.pendingCheckout) { state.pendingCheckout = false; checkout(); }
-  } catch (err) { $("#auth-error").textContent = err.message; }
-  finally { btn.disabled = false; }
+function setMode(m) {
+  auth.mode = m; const su = m === "signup";
+  $("#auth-title").textContent = su ? "Create your account" : "Log in";
+  $("#auth-sub").textContent = su ? "We'll send a one-time code to verify your email or phone." : "Enter your details — we'll then send you a one-time code.";
+  form().querySelectorAll("[data-signup]").forEach((i) => { i.hidden = !su; });
+  form().querySelectorAll("[data-login]").forEach((i) => { i.hidden = su; });
+  field("password").autocomplete = su ? "new-password" : "current-password";
+  $("#channel-pick").hidden = !su; updateChannelPick();
+  $("#auth-switch").textContent = su ? "Have an account? Log in" : "Need an account? Sign up";
+  $("#auth-submit").textContent = "Continue";
+}
+function updateChannelPick() {  // SMS can only be chosen once a phone number has been typed
+  const hasPhone = field("phone").value.trim().length >= 6, sms = form().querySelector("[name=channel][value=sms]");
+  sms.disabled = !hasPhone; if (!hasPhone && sms.checked) field("channel").value = "email";
+}
+form().addEventListener("input", (e) => { if (e.target.name === "phone") updateChannelPick(); authError(""); });
+function showStep(n) {
+  auth.step = n; $("#step-credentials").hidden = n !== 1; $("#step-code").hidden = n !== 2;
+  $("#auth-switch").hidden = n === 2; $("#auth-cancel").textContent = n === 2 ? "Back" : "Cancel";
+  $("#auth-submit").textContent = n === 2 ? "Verify & continue" : "Continue";
+  if (n === 1) { clearInterval(auth.timer); auth.ch = null; $("#dev-code").hidden = true; field("code").value = ""; }
+}
+function showChallenge(ch) {
+  auth.ch = ch; showStep(2); authError(""); field("code").value = "";
+  const via = ch.channel === "sms" ? "text message" : "email";
+  $("#code-msg").innerHTML = `We sent a 6-digit code by ${via} to <b>${esc(ch.sent_to)}</b>. It expires in ${Math.round(ch.expires_in / 60)} minutes.`;
+  const dev = $("#dev-code"); dev.hidden = !ch.dev_code;
+  if (ch.dev_code) dev.innerHTML = `Dev mode: no ${via} provider is configured, so your code is <b>${esc(ch.dev_code)}</b>. <small>(Never shown on a real server.)</small>`;
+  const other = (ch.channels || []).find((c) => c !== ch.channel), sw = $("#switch-channel");
+  sw.hidden = !other; sw.dataset.channel = other || ""; sw.textContent = other === "sms" ? "Send by text message instead" : "Send by email instead";
+  startResendTimer(ch.resend_in); field("code").focus();
+}
+function startResendTimer(seconds) {
+  clearInterval(auth.timer); const btn = $("#resend"); let left = Math.max(0, seconds | 0);
+  const tick = () => { btn.disabled = left > 0; btn.textContent = left > 0 ? `Resend code in ${left}s` : "Resend code"; if (left-- <= 0) clearInterval(auth.timer); };
+  tick(); auth.timer = setInterval(tick, 1000);
+}
+const phoneish = (v) => /^[+\d][\d\s().-]{5,}$/.test(v) && !v.includes("@");
+async function authStep1() {
+  const su = auth.mode === "signup", v = (n) => field(n).value.trim(), body = { password: field("password").value };
+  if (su) {
+    if (!v("name")) return authError("Please enter your name.");
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v("email"))) return authError("Enter a valid email address.");
+    if (v("phone") && !phoneish(v("phone"))) return authError("Enter a valid phone number, e.g. +91 98765 43210.");
+    Object.assign(body, { name: v("name"), email: v("email"), phone: v("phone") || null, channel: field("channel").value });
+  } else {
+    if (!v("identifier")) return authError("Enter your email or phone number.");
+    body.identifier = v("identifier");
+  }
+  if (body.password.length < 6) return authError("Your password must be at least 6 characters.");
+  showChallenge(await api(su ? "/api/auth/signup" : "/api/auth/login", { method: "POST", body }));
+}
+async function authStep2() {
+  const code = field("code").value.replace(/\D/g, "");
+  if (code.length !== 6) return authError("Enter the 6-digit code.");
+  const res = await api("/api/auth/verify", { method: "POST", body: { challenge_id: auth.ch.challenge_id, code } });
+  state.token = res.token; state.user = res.user; store.set("token", res.token);
+  $("#auth-dialog").close(); showStep(1); renderAuth(); await loadOrders();
+  if (state.pendingCheckout) { state.pendingCheckout = false; checkout(); }
+}
+form().onsubmit = async (e) => {
+  e.preventDefault(); authError("");
+  const btn = $("#auth-submit"); btn.disabled = true;
+  try { await (auth.step === 1 ? authStep1() : authStep2()); }
+  catch (err) {
+    authError(err.message);
+    if (auth.step === 2 && (err.status === 410 || /start again|has ended/i.test(err.message))) showStep(1);  // that code is dead: begin again
+    else if (auth.step === 2) { field("code").value = ""; field("code").focus(); }
+  } finally { btn.disabled = false; }
 };
+field("code").addEventListener("input", (e) => {  // digits only; submit automatically on the sixth digit
+  e.target.value = e.target.value.replace(/\D/g, "").slice(0, 6); if (e.target.value.length === 6) form().requestSubmit();
+});
+$("#resend").onclick = () => resendCode();
+$("#switch-channel").onclick = (e) => resendCode(e.target.dataset.channel);
+async function resendCode(channel) {
+  authError("");
+  try { showChallenge(await api("/api/auth/resend", { method: "POST", body: { challenge_id: auth.ch.challenge_id, ...(channel ? { channel } : {}) } })); notice(""); }
+  catch (err) { authError(err.message); if (/start again|has ended|expired/i.test(err.message)) showStep(1); }
+}
+$("#auth-switch").onclick = () => { authError(""); setMode(auth.mode === "login" ? "signup" : "login"); form().reset(); };
+$("#auth-cancel").onclick = () => { authError(""); if (auth.step === 2) return showStep(1); state.pendingCheckout = false; $("#auth-dialog").close(); };
+$("#auth-dialog").addEventListener("close", () => { clearInterval(auth.timer); showStep(1); });
 
 // ---------------------------------------------------------------- discovery
 const rememberSearch = (addr) => { if (!addr || addr === "Current location") return;
@@ -573,7 +721,7 @@ $("#drawer-body").addEventListener("click", (e) => {  // delegated: one listener
 });
 $("#drawer-foot").addEventListener("click", (e) => { if (e.target.id === "checkout") checkout(); });
 async function checkout() {
-  if (!state.user) { state.pendingCheckout = true; $("#auth-dialog").showModal(); return; }
+  if (!state.user) { state.pendingCheckout = true; openAuth("login"); return; }
   if (state.placing || !cartLines().length) return;
   state.placing = true; state.orderError = ""; renderMenu();
   try {
@@ -582,7 +730,7 @@ async function checkout() {
     state.cart = {}; state.placing = false; await loadOrders(); track(o);
   } catch (e) {  // keep the drawer and cart: show the problem next to the button instead of throwing the user out
     state.placing = false; state.orderError = e.message; renderMenu();
-    if (e.status === 401) { state.token = null; state.user = null; store.set("token", null); renderAuth(); state.pendingCheckout = true; $("#auth-dialog").showModal(); }
+    if (e.status === 401) { state.token = null; state.user = null; store.set("token", null); renderAuth(); state.pendingCheckout = true; openAuth("login"); }
     if (e.status === 404) loadRestaurants();
   }
 }
@@ -610,7 +758,7 @@ function renderOrders() {
 }
 $("#drawer-body").addEventListener("click", (e) => {
   const t = e.target.closest("[data-track]"); if (t) { const o = state.orders.find((x) => x.id == t.dataset.track); if (o) track(o); }
-  if (e.target.closest("[data-act=login]")) $("#auth-dialog").showModal();
+  if (e.target.closest("[data-act=login]")) openAuth("login");
 });
 $("#orders-btn").onclick = async () => { if (state.view === "orders") return closeDrawer(); openDrawer("orders"); renderOrders(); await loadOrders(); };
 setInterval(() => { if (state.token && activeCount() > 0 && !document.hidden) loadOrders(); }, 12000);  // safety net behind the live socket

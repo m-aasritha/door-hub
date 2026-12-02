@@ -26,12 +26,18 @@ def verify_password(password: str, stored: str) -> bool:
 
 
 def make_token(user_id: int) -> str:
-    return jwt.encode({"sub": str(user_id), "exp": int(time.time()) + 7 * 86400},
+    """Session token. Only issued after BOTH steps (password + one-time code), which the `mfa` claim records."""
+    return jwt.encode({"sub": str(user_id), "mfa": True, "exp": int(time.time()) + 7 * 86400},
                       config.SECRET_KEY, algorithm="HS256")
 
 
 def read_token(token: str) -> int | None:
+    """User id for a valid session token, else None. Tokens without the `mfa` claim (issued before two-step
+    verification existed) are rejected, so everyone signs in again through the new flow."""
     try:
-        return int(jwt.decode(token, config.SECRET_KEY, algorithms=["HS256"])["sub"])
-    except (jwt.PyJWTError, KeyError, ValueError):
+        data = jwt.decode(token, config.SECRET_KEY, algorithms=["HS256"])
+        if data.get("mfa") is not True:
+            return None
+        return int(data["sub"])
+    except (jwt.PyJWTError, KeyError, ValueError, TypeError):
         return None

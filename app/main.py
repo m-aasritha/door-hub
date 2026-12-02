@@ -4,6 +4,7 @@ import json
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
@@ -12,10 +13,11 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from . import config, google, security, tracking
+from . import config, contacts, google, security, tracking
+from . import twofactor as tf
 from .db import Order, SessionLocal, User, init_db
 from .menu import menu_for
-from .ratelimit import limit
+from .ratelimit import limit, limiter
 
 log = logging.getLogger("door-hub")
 
@@ -36,16 +38,34 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="Door Hub", lifespan=lifespan)
 
 
-# ---------- auth ----------
+# ---------- auth (two steps: password, then a one-time code by email or SMS) ----------
 class Signup(BaseModel):
-    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
     name: str = Field(min_length=1, max_length=120)
+    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=255)
+    phone: str | None = Field(default=None, max_length=40)
     password: str = Field(min_length=6, max_length=200)
+    channel: Literal["email", "sms"] = "email"  # where to send the code
 
 
 class Login(BaseModel):
-    email: str
-    password: str
+    identifier: str | None = Field(default=None, max_length=255)  # email or phone number
+    email: str | None = Field(default=None, max_length=255)       # older clients
+    password: str = Field(max_length=200)
+    channel: Literal["email", "sms"] | None = None
+
+
+class Verify(BaseModel):
+    challenge_id: str = Field(max_length=64)
+    code: str = Field(min_length=4, max_length=10)
+
+
+class Resend(BaseModel):
+    challenge_id: str = Field(max_length=64)
+    channel: Literal["email", "sms"] | None = None
+
+
+def _fail(e: tf.AuthError) -> HTTPException:
+    return HTTPException(e.status, e.detail, headers={"Retry-After": str(e.retry_after)} if e.retry_after else None)
 
 
 def current_user(authorization: str = Header(default="")) -> User:
@@ -57,37 +77,110 @@ def current_user(authorization: str = Header(default="")) -> User:
     return user
 
 
-def _auth_payload(u: User) -> dict:
-    return {"token": security.make_token(u.id), "user": {"id": u.id, "name": u.name, "email": u.email}}
+def _public(u: User) -> dict:
+    return {"id": u.id, "name": u.name, "email": u.email, "phone": contacts.mask_phone(u.phone) if u.phone else None,
+            "email_verified": u.email_verified, "phone_verified": u.phone_verified}
 
 
-@app.post("/api/auth/signup", dependencies=[Depends(limit("auth", 10))])
+_DUMMY_HASH = security.hash_password("not-a-real-password")  # lets unknown accounts cost the same time as known ones
+
+
+@app.post("/api/auth/signup", dependencies=[Depends(limit("auth", 20))])
 def signup(body: Signup):
-    email = body.email.lower()
+    """Step 1 of sign-up: create the (unverified) account and send a code. The session starts only after /api/auth/verify."""
+    email = body.email.lower().strip()
+    phone = contacts.normalize_phone(body.phone) if body.phone and body.phone.strip() else None
+    if body.phone and body.phone.strip() and not phone:
+        raise HTTPException(422, "Enter a valid phone number, e.g. +91 98765 43210.")
+    if body.channel == "sms" and not phone:
+        raise HTTPException(422, "Add a phone number to receive the code by SMS.")
     with SessionLocal() as db:
-        if db.scalar(select(User).where(User.email == email)):
-            raise HTTPException(409, "Email already registered")
-        u = User(email=email, name=body.name.strip() or "Customer", password_hash=security.hash_password(body.password))
-        db.add(u)
+        user = db.scalar(select(User).where(User.email == email))
+        if user and (user.email_verified or user.phone_verified):
+            raise HTTPException(409, "An account with this email already exists. Please log in.")
+        if phone:
+            other = db.scalar(select(User).where(User.phone == phone))
+            if other and (not user or other.id != user.id):
+                if other.phone_verified or other.email_verified:
+                    raise HTTPException(409, "That phone number is already registered. Please log in.")
+                other.phone = None  # an abandoned, never-verified sign-up: release the number
+                db.flush()
+        name, pw = body.name.strip() or "Customer", security.hash_password(body.password)
+        if user:  # never-verified earlier attempt (cannot log in): safe to replace its details
+            user.name, user.password_hash, user.phone = name, pw, phone
+        else:
+            user = User(email=email, name=name, password_hash=pw, phone=phone)
+            db.add(user)
         try:
             db.commit()
-        except IntegrityError:  # two simultaneous signups for the same email
-            raise HTTPException(409, "Email already registered")
-        return _auth_payload(u)
+        except IntegrityError:
+            raise HTTPException(409, "An account with this email already exists. Please log in.")
+        try:
+            ch, code, via = tf.issue(db, user, "signup", body.channel)
+        except tf.AuthError as e:
+            raise _fail(e)
+        return tf.describe(ch, user, via, code)
 
 
-@app.post("/api/auth/login", dependencies=[Depends(limit("auth", 10))])
+@app.post("/api/auth/login", dependencies=[Depends(limit("auth", 20))])
 def login(body: Login):
+    """Step 1 of login: check the password, then send a code. No session is issued here."""
+    ident = (body.identifier or body.email or "").strip()
+    if not ident:
+        raise HTTPException(422, "Enter your email or phone number.")
+    lock = f"login:{ident.lower()}"
+    wait = limiter.blocked(lock, 5, 900)  # five wrong passwords lock this account for 15 minutes
+    if wait:
+        raise HTTPException(429, "Too many failed attempts. Try again in a few minutes.", headers={"Retry-After": str(wait)})
     with SessionLocal() as db:
-        u = db.scalar(select(User).where(User.email == body.email.lower()))
-    if not u or not security.verify_password(body.password, u.password_hash):
-        raise HTTPException(401, "Invalid email or password")
-    return _auth_payload(u)
+        user = None
+        if "@" in ident:
+            user = db.scalar(select(User).where(User.email == ident.lower()))
+        else:
+            phone = contacts.normalize_phone(ident)
+            if phone:
+                user = db.scalar(select(User).where(User.phone == phone, User.phone_verified == True))  # noqa: E712
+        ok = security.verify_password(body.password, user.password_hash if user else _DUMMY_HASH) and user is not None
+        if not ok:
+            limiter.hit(lock, 5, 900)
+            raise HTTPException(401, "Invalid email/phone or password")
+        limiter.clear(lock)
+        chans = tf.available_channels(user, "login")
+        if not chans:
+            raise HTTPException(503, "Verification messages aren't set up on this server yet (see SMTP_*/TWILIO_* in .env).")
+        channel = body.channel if body.channel in chans else ("sms" if user.phone_verified and not user.email_verified and "sms" in chans else chans[0])
+        try:
+            ch, code, via = tf.issue(db, user, "login", channel)
+        except tf.AuthError as e:
+            raise _fail(e)
+        return tf.describe(ch, user, via, code)
+
+
+@app.post("/api/auth/verify", dependencies=[Depends(limit("verify", 20))])
+def verify_code(body: Verify):
+    """Step 2: the one-time code. Success completes sign-up/login and returns the session token."""
+    with SessionLocal() as db:
+        try:
+            user = tf.verify(db, body.challenge_id, body.code)
+        except tf.AuthError as e:
+            raise _fail(e)
+        return {"token": security.make_token(user.id), "user": _public(user)}
+
+
+@app.post("/api/auth/resend", dependencies=[Depends(limit("resend", 10))])
+def resend_code(body: Resend):
+    """New code for the same challenge (30 s cooldown, max 3), optionally switching between email and SMS."""
+    with SessionLocal() as db:
+        try:
+            ch, user, code, via = tf.resend(db, body.challenge_id, body.channel)
+        except tf.AuthError as e:
+            raise _fail(e)
+        return tf.describe(ch, user, via, code)
 
 
 @app.get("/api/me")
 def me(user: User = Depends(current_user)):
-    return {"id": user.id, "name": user.name, "email": user.email}
+    return _public(user)
 
 
 # ---------- Google-backed data ----------

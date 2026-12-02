@@ -26,6 +26,19 @@ class RateLimiter:
                 self.hits.pop(k, None)
         return 0
 
+    def blocked(self, key: str, limit: int, window: float) -> int:
+        """Seconds left if `key` already has `limit` hits inside the window (does not record a hit), else 0."""
+        now = time.monotonic()
+        q = self.hits.get(key)
+        if not q:
+            return 0
+        while q and now - q[0] > window:
+            q.popleft()
+        return max(1, int(window - (now - q[0])) + 1) if len(q) >= limit else 0
+
+    def clear(self, key: str) -> None:
+        self.hits.pop(key, None)
+
     def reset(self) -> None:
         self.hits.clear()
 

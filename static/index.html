@@ -42,16 +42,33 @@
   <div id="drawer-foot" hidden></div>
 </aside>
 
-<dialog id="auth-dialog">
-  <form id="auth-form">
+<dialog id="auth-dialog" aria-labelledby="auth-title">
+  <form id="auth-form" novalidate>
     <h3 id="auth-title">Log in</h3>
-    <input name="name" placeholder="Name" hidden autocomplete="name">
-    <input name="email" type="email" placeholder="Email" required autocomplete="email">
-    <input name="password" type="password" placeholder="Password (6+ chars)" required minlength="6" autocomplete="current-password">
+    <p id="auth-sub" class="meta"></p>
+    <div id="step-credentials">
+      <input name="name" placeholder="Full name" autocomplete="name" data-signup hidden>
+      <input name="identifier" placeholder="Email or phone number" autocomplete="username" data-login>
+      <input name="email" type="email" placeholder="Email address" autocomplete="email" data-signup hidden>
+      <input name="phone" type="tel" placeholder="Phone number (optional), e.g. +91 98765 43210" autocomplete="tel" data-signup hidden>
+      <input name="password" type="password" placeholder="Password (6+ characters)" autocomplete="current-password">
+      <fieldset id="channel-pick" class="channels" hidden>
+        <legend>Send my verification code by</legend>
+        <label><input type="radio" name="channel" value="email" checked> Email</label>
+        <label><input type="radio" name="channel" value="sms"> Text message (SMS)</label>
+      </fieldset>
+    </div>
+    <div id="step-code" hidden>
+      <p id="code-msg"></p>
+      <input name="code" class="otp" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" maxlength="6" placeholder="••••••" aria-label="6-digit verification code">
+      <p id="dev-code" class="devcode" hidden></p>
+      <div class="row"><button type="button" id="resend" class="ghost small">Resend code</button>
+        <button type="button" id="switch-channel" class="ghost small" hidden></button></div>
+    </div>
     <p id="auth-error" class="error" role="alert"></p>
-    <div class="row"><button type="submit">Continue</button>
-    <button type="button" id="auth-switch" class="ghost">Need an account?</button>
-    <button type="button" id="auth-cancel" class="ghost">Cancel</button></div>
+    <div class="row"><button type="submit" id="auth-submit">Continue</button>
+      <button type="button" id="auth-switch" class="ghost">Need an account?</button>
+      <button type="button" id="auth-cancel" class="ghost">Cancel</button></div>
   </form>
 </dialog>
 <script src="/app.js"></script>

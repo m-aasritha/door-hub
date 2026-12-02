@@ -16,7 +16,7 @@ Nothing here is fixed yet; "Fix" is the suggested remedy.
    (**verified**: 60 rapid calls, 60 × HTTP 200). Anyone can drain your Google/Foursquare quota. *Fix:* per-IP rate limiting, and a short cache on geocode/photo.
 5. ✅ **Google photo proxy server-side cache** — added (6 h LRU). (**verified**). Every browser cache miss is another billed Photos request; each restaurant card loads one.
    *Fix:* cache photo bytes (disk/Redis) keyed by photo name; keep ETag/Cache-Control.
-6. ◐ **Auth weaknesses.** ✅ fixed: generated `SECRET_KEY` persists, `change-me` rejected, WS token no longer in URLs, login throttled. Still open: If `SECRET_KEY` is unset it is random per start (**verified**), so every login dies on restart and multiple workers disagree.
+6. ◐ **Auth weaknesses.** ✅ fixed: generated `SECRET_KEY` persists, `change-me` rejected, WS token no longer in URLs, login throttled. Still open (see also docs/AUTH.md: two-step login now exists; no password reset yet): If `SECRET_KEY` is unset it is random per start (**verified**), so every login dies on restart and multiple workers disagree.
    The WebSocket token travels in the URL and shows up in access logs (**verified**: `…/ws/orders/1?token=eyJ…`). The JWT lives in `localStorage`, readable by any XSS
    (output is escaped, but there is no CSP). No login throttling, lockout, email verification, password reset or token revocation.
    *Fix:* require `SECRET_KEY`, send the WS token in the first message or a subprotocol, httpOnly cookies, CSP, rate-limit auth routes.

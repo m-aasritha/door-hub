@@ -15,7 +15,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'doorhub-e2e-'));
 
 function server(port, env, db = 'main') {
   const p = spawn(PY, ['-m', 'uvicorn', 'app.main:app', '--port', String(port)], { cwd: ROOT, stdio: 'ignore',
-    env: { ...process.env, NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost', DATABASE_URL: `sqlite:///${tmp}/${db}.db`, SIM_SPEED: '10', RATE_LIMIT: '0', ...env } });
+    env: { ...process.env, NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost', DATABASE_URL: `sqlite:///${tmp}/${db}.db`, SIM_SPEED: '10', RATE_LIMIT: '0', AUTH_DEV_MODE: '1', OTP_RESEND_COOLDOWN: '0', ...env } });
   procs.push(p); return p;
 }
 function aux(cmdArgs) { const p = spawn(PY, cmdArgs, { cwd: ROOT, stdio: 'ignore', env: { ...process.env, NO_PROXY: '127.0.0.1,localhost' } }); procs.push(p); return p; }
@@ -39,7 +39,10 @@ async function waitUp(port, ms = 20000) { const t0 = Date.now();
   const overflowX = (p) => { const w = p.viewportSize().width; return p.evaluate((w) => document.documentElement.scrollWidth > w + 1 || innerWidth > w + 1, w); };
   const drawerOverflow = (p) => p.evaluate(() => { const b = document.querySelector('#drawer-body'); return b.scrollWidth > b.clientWidth + 1; });
   const clipped = (p, sel) => p.evaluate((s) => [...document.querySelectorAll(s)].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && (r.right > innerWidth + 1 || r.left < -1); }).length, sel);
-  const signup = async (p, email) => { await p.click('#auth-switch'); await p.fill('[name=name]', 'Ravi'); await p.fill('[name=email]', email); await p.fill('[name=password]', 'secret1'); await p.click('#auth-form button[type=submit]'); };
+// Two-step sign-up: details -> one-time code. Servers run with AUTH_DEV_MODE=1, so the code is shown in the dialog.
+  const devCode = async (p) => { await p.waitForSelector('#step-code:not([hidden])', { timeout: 10000 }); return (await p.innerText('#dev-code')).match(/\b(\d{6})\b/)[1]; };
+  const signup = async (p, email, phone) => { await p.click('#auth-switch'); await p.fill('[name=name]', 'Ravi'); await p.fill('[name=email]', email); if (phone) await p.fill('[name=phone]', phone);
+    await p.fill('[name=password]', 'secret1'); await p.click('#auth-submit'); await p.fill('[name=code]', await devCode(p)); };  // 6th digit auto-submits
 
   // ================= A. demo catalog server =================
   server(8781, { OPEN_DATA: '0' }); await waitUp(8781);
@@ -114,6 +117,55 @@ async function waitUp(port, ms = 20000) { const t0 = Date.now();
     await p.context().close();
     const q = await page(1280, 860, 'down'); await q.route('**/api/config', (route) => route.abort());
     await q.goto(A); await q.waitForSelector('.empty-panel'); ok('server-down state with Reload', (await q.innerText('#restaurants')).includes("Can't reach the server")); await q.context().close();
+  }
+
+  // ---- two-step sign-up / login (email + SMS), on a phone
+  {
+    server(8788, { OPEN_DATA: '0', OTP_RESEND_COOLDOWN: '4' }, 'twofa'); await waitUp(8788);
+    const p = await page(375, 812, '2fa', { allow: /api\/auth/ }); await p.goto('http://127.0.0.1:8788/'); await p.waitForSelector('.card:not(.skeleton)');
+    await p.click('#login-open'); await p.waitForSelector('#auth-dialog[open]');
+    ok('2fa: login form asks for email or phone + password', await p.locator('[name=identifier]').isVisible() && await p.locator('[name=email]').isHidden() && await p.locator('#channel-pick').isHidden());
+    await p.click('#auth-switch');
+    ok('2fa: sign-up form shows name/email/phone + channel choice', await p.locator('[name=name]').isVisible() && await p.locator('[name=phone]').isVisible() && await p.locator('#channel-pick').isVisible());
+    ok('2fa: SMS option disabled until a phone number is typed', await p.locator('[name=channel][value=sms]').isDisabled());
+    await p.fill('[name=phone]', '98765 43210'); ok('2fa: SMS option enabled once a phone is typed', await p.locator('[name=channel][value=sms]').isEnabled());
+    // client-side validation
+    await p.click('#auth-submit'); ok('2fa: empty form -> clear message', /name/i.test(await p.innerText('#auth-error')));
+    await p.fill('[name=name]', 'Asha'); await p.fill('[name=email]', 'asha-2fa@x.co'); await p.fill('[name=phone]', '12'); await p.fill('[name=password]', 'secret1'); await p.click('#auth-submit');
+    ok('2fa: bad phone -> clear message', /phone/i.test(await p.innerText('#auth-error')));
+    await p.fill('[name=phone]', '98765 43210'); await p.check('[name=channel][value=sms]'); await p.click('#auth-submit');
+    const first = await devCode(p);
+    ok('2fa: step 2 shows masked phone, SMS wording and the dev code', /text message/.test(await p.innerText('#code-msg')) && /\+91•+210/.test(await p.innerText('#code-msg')) && /^\d{6}$/.test(first));
+    ok('2fa: no session yet (still logged out)', await p.locator('#login-open').count() === 1 && await p.evaluate(() => !localStorage.getItem('token') || localStorage.getItem('token') === 'null'));
+    ok('2fa: dialog fits the phone (no overflow)', !(await p.evaluate(() => { const d = document.querySelector('#auth-dialog'); return d.scrollWidth > d.clientWidth + 1; })) && !(await overflowX(p)));
+    await shot(p, 'phone-2fa-code');
+    const wrong = first === '000000' ? '111111' : '000000'; await p.fill('[name=code]', wrong);
+    await p.waitForFunction(() => /Incorrect code\. 4 attempts left/.test(document.querySelector('#auth-error').textContent), null, { timeout: 5000 });
+    ok('2fa: wrong code -> "4 attempts left", stays on step 2', await p.locator('#step-code').isVisible());
+    ok('2fa: resend is on cooldown with a countdown', await p.locator('#resend').isDisabled() && /Resend code in \d+s/.test(await p.innerText('#resend')));
+    await p.waitForFunction(() => !document.querySelector('#resend').disabled, null, { timeout: 8000 });
+    ok('2fa: resend becomes available after the cooldown', true);
+    await p.click('#switch-channel'); await p.waitForFunction(() => /email/.test(document.querySelector('#code-msg').textContent), null, { timeout: 5000 });
+    ok('2fa: switched to email (masked address, fresh code)', /a\*\*\*@x\.co/.test(await p.innerText('#code-msg')));
+    const second = await devCode(p); await p.fill('[name=code]', second);
+    await p.waitForFunction(() => /Hi, Asha/.test(document.querySelector('#auth-area').textContent), null, { timeout: 8000 });
+    ok('2fa: correct code completes sign-up and logs in', true);
+    // log out, then log in again through both steps
+    await p.click('#logout'); await p.click('#login-open');
+    await p.fill('[name=identifier]', 'asha-2fa@x.co'); await p.fill('[name=password]', 'wrong-pass'); await p.click('#auth-submit');
+    await p.waitForFunction(() => /Invalid email\/phone or password/.test(document.querySelector('#auth-error').textContent)); ok('2fa: wrong password -> generic error, still step 1', await p.locator('#step-credentials').isVisible());
+    await p.fill('[name=password]', 'secret1'); await p.click('#auth-submit'); const lc = await devCode(p);
+    ok('2fa: login sends a code before any session', /email/.test(await p.innerText('#code-msg')) && !(await p.locator('#logout').count()));
+    await p.click('#auth-cancel'); ok('2fa: Back returns to the first step', await p.locator('#step-credentials').isVisible() && await p.locator('#step-code').isHidden());
+    await p.click('#auth-submit'); const lc2 = await devCode(p); await p.fill('[name=code]', lc2);
+    await p.waitForFunction(() => /Hi, Asha/.test(document.querySelector('#auth-area').textContent), null, { timeout: 8000 }); ok('2fa: login completes after the code', true);
+    // five wrong codes burn the challenge and send the user back to the start
+    await p.click('#logout'); await p.click('#login-open'); await p.fill('[name=identifier]', 'asha-2fa@x.co'); await p.fill('[name=password]', 'secret1'); await p.click('#auth-submit');
+    const burn = await devCode(p); const bad = burn === '123456' ? '654321' : '123456';
+    for (let i = 0; i < 5; i++) { await p.fill('[name=code]', ''); await p.fill('[name=code]', bad); await p.waitForTimeout(250); }
+    await p.waitForFunction(() => !document.querySelector('#step-credentials').hidden, null, { timeout: 8000 });
+    ok('2fa: after 5 wrong codes the user is returned to step 1 with a message', /Too many|start again/i.test(await p.innerText('#auth-error')));
+    await p.context().close();
   }
 
   // ---- order + tracking on desktop & phone (SVG map), reconnect, restart-resume

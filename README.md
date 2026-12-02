@@ -31,6 +31,11 @@ See [docs/DRAWBACKS.md](docs/DRAWBACKS.md) for known limitations.
 `MAX_RESULTS` (default 40, max 100) caps results per search, and `/api/restaurants?limit=N` overrides it per request. Sources cap themselves too:
 Google Nearby returns at most 20, Foursquare 50, Overpass up to 60. The curated demo catalog is always the five Vijayawada venues.
 
+## Two-step sign-up / login
+Password **then** a one-time code by email or SMS (`docs/AUTH.md`). Locally it works out of the box: `run.sh`/`run.bat` turn on `AUTH_DEV_MODE`, so the code is shown in the dialog.
+For real delivery set `SMTP_*` (email) and/or `TWILIO_*` (SMS) in `.env` and leave `AUTH_DEV_MODE` off. With neither configured and dev mode off, sign-up and login refuse
+(503) rather than skip the second factor.
+
 ## Currency
 All money is stored and computed as integer **paise** (₹110 = 11000) and shown as ₹110 / ₹110.50 with Indian digit grouping.
 Delivery fee is ₹35 (`DELIVERY_FEE_PAISE` in `app/config.py`, also served by `/api/config`). Orders more than `MAX_DELIVERY_KM` (25) from the restaurant are rejected.
@@ -64,8 +69,8 @@ Set `SIM_SPEED=10` to speed up the courier simulation.
 
 ## Tests
 ```bash
-pytest                      # 69 backend/provider/reliability tests (no network, no keys)
-node tests/e2e/ui_check.js  # 83 headless-browser checks (needs: npm i -D playwright && npx playwright install chromium)
+pytest                      # 97 backend/provider/reliability/2FA tests (no network, no keys)
+node tests/e2e/ui_check.js  # 102 headless-browser checks (needs: npm i -D playwright && npx playwright install chromium)
 ```
 The browser suite spawns its own servers (demo catalog, fake Foursquare, stubbed Google Maps) and checks phone/tablet/desktop layout,
 failure/empty states, search races, image fallbacks, WebSocket reconnect, restart-resume and the Google-map and built-in-map paths.

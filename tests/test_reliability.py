@@ -9,15 +9,15 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from helpers import register
+
 from app import config, google, osm, tracking
 from app.db import Order, SessionLocal
 from app.main import app
 
 
 def signup(c, email):
-    r = c.post("/api/auth/signup", json={"email": email, "name": "T", "password": "secret1"})
-    assert r.status_code == 200, r.text
-    return r.json()["token"], {"Authorization": f"Bearer {r.json()['token']}"}
+    return register(c, email)
 
 
 def place_order(c, h, lat=16.51, lng=80.65):
@@ -211,8 +211,8 @@ def test_public_endpoints_are_rate_limited():
         assert codes[:30] == [200] * 30 and codes[30] == 429
         r = c.get("/api/geocode", params={"address": "again"})
         assert r.status_code == 429 and int(r.headers["retry-after"]) >= 1
-        bad = [c.post("/api/auth/login", json={"email": "no@x.co", "password": "wrongpw"}).status_code for _ in range(12)]
-        assert bad[:10] == [401] * 10 and 429 in bad[10:]  # brute-force protection on login
+        bad = [c.post("/api/auth/login", json={"identifier": f"no{i}@x.co", "password": "wrongpw"}).status_code for i in range(22)]
+        assert bad[:20] == [401] * 20 and 429 in bad[20:]  # per-IP brute-force protection on the auth routes
 
 
 # ---------------- order validation / prices ----------------

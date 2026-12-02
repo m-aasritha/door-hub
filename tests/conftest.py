@@ -7,6 +7,10 @@ os.environ["GOOGLE_MAPS_SERVER_KEY"] = ""
 os.environ["FOURSQUARE_API_KEY"] = ""
 os.environ["OPEN_DATA"] = "0"
 os.environ["SECRET_KEY"] = "test-secret-key-for-pytest-only-0123456789"
+os.environ["AUTH_DEV_MODE"] = "1"      # codes are returned in API responses so tests can complete the 2nd step
+os.environ["OTP_RESEND_COOLDOWN"] = "0"  # tests that exercise the cooldown set it themselves
+for _k in ("SMTP_HOST", "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN"):
+    os.environ[_k] = ""
 
 import pytest  # noqa: E402
 
@@ -22,6 +26,8 @@ def _reset_state(monkeypatch):
     monkeypatch.setattr(osm, "_last_reverse", [0.0])
     tracking.hub.reset()
     monkeypatch.setattr(config, "RATE_LIMIT", True)
+    monkeypatch.setattr(config, "AUTH_DEV_MODE", True)
+    monkeypatch.setattr(config, "OTP_RESEND_COOLDOWN", 0)
     yield
     tracking.hub.reset()
 

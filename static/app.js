@@ -40,8 +40,8 @@ const hav = (a, b) => { const R = 6371000, r = Math.PI / 180, dp = (b.lat - a.la
   const h = Math.sin(dp / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dl / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
 const fmtKm = (m) => m < 950 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`;
 
-// ---------------------------------------------------------------- auth
-let signupMode = false;
+// ---------------------------------------------------------------- auth (two steps: password, then a one-time code by email or SMS)
+const auth = { mode: "login", step: 1, ch: null, timer: null };   // ch = the pending verification challenge from the server
 function renderAuth() {
   $("#auth-area").innerHTML = state.user
     ? `<span class="meta hello">Hi, ${esc(state.user.name)}</span><button class="ghost small" id="logout">Log out</button>`
@@ -49,32 +49,103 @@ function renderAuth() {
 }
 $("#auth-area").addEventListener("click", (e) => {  // delegated: no per-render listeners to leak or duplicate
   if (e.target.id === "logout") logout();
-  if (e.target.id === "login-open") $("#auth-dialog").showModal();
+  if (e.target.id === "login-open") openAuth("login");
 });
 function logout() {
   store.set("token", null); state.token = null; state.user = null; state.orders = []; state.cart = {};
   closeTracking(); renderAuth(); updateBadge();
   if (state.view === "orders" || state.view === "track" || state.view === "menu") closeDrawer();
 }
-function setMode(s) {
-  signupMode = s; $("#auth-title").textContent = s ? "Sign up" : "Log in";
-  const name = $("#auth-form [name=name]"); name.hidden = !s; name.required = s;
-  $("#auth-form [name=password]").autocomplete = s ? "new-password" : "current-password";
-  $("#auth-switch").textContent = s ? "Have an account?" : "Need an account?";
+const form = () => $("#auth-form");
+const field = (n) => form().elements[n];
+const authError = (m) => { $("#auth-error").textContent = m || ""; };
+function openAuth(mode = "login") {
+  setMode(mode); showStep(1); form().reset(); field("channel").value = "email"; authError("");
+  $("#auth-dialog").showModal(); (mode === "signup" ? field("name") : field("identifier")).focus();
 }
-$("#auth-switch").onclick = () => setMode(!signupMode);
-$("#auth-cancel").onclick = () => { state.pendingCheckout = false; $("#auth-dialog").close(); };
-$("#auth-form").onsubmit = async (e) => {
-  e.preventDefault(); $("#auth-error").textContent = "";
-  const btn = e.target.querySelector("button[type=submit]"); btn.disabled = true;
-  try {
-    const res = await api(signupMode ? "/api/auth/signup" : "/api/auth/login", { method: "POST", body: Object.fromEntries(new FormData(e.target)) });
-    state.token = res.token; state.user = res.user; store.set("token", res.token);
-    $("#auth-dialog").close(); renderAuth(); await loadOrders();
-    if (state.pendingCheckout) { state.pendingCheckout = false; checkout(); }
-  } catch (err) { $("#auth-error").textContent = err.message; }
-  finally { btn.disabled = false; }
+function setMode(m) {
+  auth.mode = m; const su = m === "signup";
+  $("#auth-title").textContent = su ? "Create your account" : "Log in";
+  $("#auth-sub").textContent = su ? "We'll send a one-time code to verify your email or phone." : "Enter your details — we'll then send you a one-time code.";
+  form().querySelectorAll("[data-signup]").forEach((i) => { i.hidden = !su; });
+  form().querySelectorAll("[data-login]").forEach((i) => { i.hidden = su; });
+  field("password").autocomplete = su ? "new-password" : "current-password";
+  $("#channel-pick").hidden = !su; updateChannelPick();
+  $("#auth-switch").textContent = su ? "Have an account? Log in" : "Need an account? Sign up";
+  $("#auth-submit").textContent = "Continue";
+}
+function updateChannelPick() {  // SMS can only be chosen once a phone number has been typed
+  const hasPhone = field("phone").value.trim().length >= 6, sms = form().querySelector("[name=channel][value=sms]");
+  sms.disabled = !hasPhone; if (!hasPhone && sms.checked) field("channel").value = "email";
+}
+form().addEventListener("input", (e) => { if (e.target.name === "phone") updateChannelPick(); authError(""); });
+function showStep(n) {
+  auth.step = n; $("#step-credentials").hidden = n !== 1; $("#step-code").hidden = n !== 2;
+  $("#auth-switch").hidden = n === 2; $("#auth-cancel").textContent = n === 2 ? "Back" : "Cancel";
+  $("#auth-submit").textContent = n === 2 ? "Verify & continue" : "Continue";
+  if (n === 1) { clearInterval(auth.timer); auth.ch = null; $("#dev-code").hidden = true; field("code").value = ""; }
+}
+function showChallenge(ch) {
+  auth.ch = ch; showStep(2); authError(""); field("code").value = "";
+  const via = ch.channel === "sms" ? "text message" : "email";
+  $("#code-msg").innerHTML = `We sent a 6-digit code by ${via} to <b>${esc(ch.sent_to)}</b>. It expires in ${Math.round(ch.expires_in / 60)} minutes.`;
+  const dev = $("#dev-code"); dev.hidden = !ch.dev_code;
+  if (ch.dev_code) dev.innerHTML = `Dev mode: no ${via} provider is configured, so your code is <b>${esc(ch.dev_code)}</b>. <small>(Never shown on a real server.)</small>`;
+  const other = (ch.channels || []).find((c) => c !== ch.channel), sw = $("#switch-channel");
+  sw.hidden = !other; sw.dataset.channel = other || ""; sw.textContent = other === "sms" ? "Send by text message instead" : "Send by email instead";
+  startResendTimer(ch.resend_in); field("code").focus();
+}
+function startResendTimer(seconds) {
+  clearInterval(auth.timer); const btn = $("#resend"); let left = Math.max(0, seconds | 0);
+  const tick = () => { btn.disabled = left > 0; btn.textContent = left > 0 ? `Resend code in ${left}s` : "Resend code"; if (left-- <= 0) clearInterval(auth.timer); };
+  tick(); auth.timer = setInterval(tick, 1000);
+}
+const phoneish = (v) => /^[+\d][\d\s().-]{5,}$/.test(v) && !v.includes("@");
+async function authStep1() {
+  const su = auth.mode === "signup", v = (n) => field(n).value.trim(), body = { password: field("password").value };
+  if (su) {
+    if (!v("name")) return authError("Please enter your name.");
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v("email"))) return authError("Enter a valid email address.");
+    if (v("phone") && !phoneish(v("phone"))) return authError("Enter a valid phone number, e.g. +91 98765 43210.");
+    Object.assign(body, { name: v("name"), email: v("email"), phone: v("phone") || null, channel: field("channel").value });
+  } else {
+    if (!v("identifier")) return authError("Enter your email or phone number.");
+    body.identifier = v("identifier");
+  }
+  if (body.password.length < 6) return authError("Your password must be at least 6 characters.");
+  showChallenge(await api(su ? "/api/auth/signup" : "/api/auth/login", { method: "POST", body }));
+}
+async function authStep2() {
+  const code = field("code").value.replace(/\D/g, "");
+  if (code.length !== 6) return authError("Enter the 6-digit code.");
+  const res = await api("/api/auth/verify", { method: "POST", body: { challenge_id: auth.ch.challenge_id, code } });
+  state.token = res.token; state.user = res.user; store.set("token", res.token);
+  $("#auth-dialog").close(); showStep(1); renderAuth(); await loadOrders();
+  if (state.pendingCheckout) { state.pendingCheckout = false; checkout(); }
+}
+form().onsubmit = async (e) => {
+  e.preventDefault(); authError("");
+  const btn = $("#auth-submit"); btn.disabled = true;
+  try { await (auth.step === 1 ? authStep1() : authStep2()); }
+  catch (err) {
+    authError(err.message);
+    if (auth.step === 2 && (err.status === 410 || /start again|has ended/i.test(err.message))) showStep(1);  // that code is dead: begin again
+    else if (auth.step === 2) { field("code").value = ""; field("code").focus(); }
+  } finally { btn.disabled = false; }
 };
+field("code").addEventListener("input", (e) => {  // digits only; submit automatically on the sixth digit
+  e.target.value = e.target.value.replace(/\D/g, "").slice(0, 6); if (e.target.value.length === 6) form().requestSubmit();
+});
+$("#resend").onclick = () => resendCode();
+$("#switch-channel").onclick = (e) => resendCode(e.target.dataset.channel);
+async function resendCode(channel) {
+  authError("");
+  try { showChallenge(await api("/api/auth/resend", { method: "POST", body: { challenge_id: auth.ch.challenge_id, ...(channel ? { channel } : {}) } })); notice(""); }
+  catch (err) { authError(err.message); if (/start again|has ended|expired/i.test(err.message)) showStep(1); }
+}
+$("#auth-switch").onclick = () => { authError(""); setMode(auth.mode === "login" ? "signup" : "login"); form().reset(); };
+$("#auth-cancel").onclick = () => { authError(""); if (auth.step === 2) return showStep(1); state.pendingCheckout = false; $("#auth-dialog").close(); };
+$("#auth-dialog").addEventListener("close", () => { clearInterval(auth.timer); showStep(1); });
 
 // ---------------------------------------------------------------- discovery
 const rememberSearch = (addr) => { if (!addr || addr === "Current location") return;
@@ -265,7 +336,7 @@ $("#drawer-body").addEventListener("click", (e) => {  // delegated: one listener
 });
 $("#drawer-foot").addEventListener("click", (e) => { if (e.target.id === "checkout") checkout(); });
 async function checkout() {
-  if (!state.user) { state.pendingCheckout = true; $("#auth-dialog").showModal(); return; }
+  if (!state.user) { state.pendingCheckout = true; openAuth("login"); return; }
   if (state.placing || !cartLines().length) return;
   state.placing = true; state.orderError = ""; renderMenu();
   try {
@@ -274,7 +345,7 @@ async function checkout() {
     state.cart = {}; state.placing = false; await loadOrders(); track(o);
   } catch (e) {  // keep the drawer and cart: show the problem next to the button instead of throwing the user out
     state.placing = false; state.orderError = e.message; renderMenu();
-    if (e.status === 401) { state.token = null; state.user = null; store.set("token", null); renderAuth(); state.pendingCheckout = true; $("#auth-dialog").showModal(); }
+    if (e.status === 401) { state.token = null; state.user = null; store.set("token", null); renderAuth(); state.pendingCheckout = true; openAuth("login"); }
     if (e.status === 404) loadRestaurants();
   }
 }
@@ -302,7 +373,7 @@ function renderOrders() {
 }
 $("#drawer-body").addEventListener("click", (e) => {
   const t = e.target.closest("[data-track]"); if (t) { const o = state.orders.find((x) => x.id == t.dataset.track); if (o) track(o); }
-  if (e.target.closest("[data-act=login]")) $("#auth-dialog").showModal();
+  if (e.target.closest("[data-act=login]")) openAuth("login");
 });
 $("#orders-btn").onclick = async () => { if (state.view === "orders") return closeDrawer(); openDrawer("orders"); renderOrders(); await loadOrders(); };
 setInterval(() => { if (state.token && activeCount() > 0 && !document.hidden) loadOrders(); }, 12000);  // safety net behind the live socket

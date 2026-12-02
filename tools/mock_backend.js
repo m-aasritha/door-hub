@@ -30,6 +30,56 @@
       if (i++ < N) setTimeout(tick, 600); else emit("delivered", 0, route[N], false); }; tick(); }, 4500);
   }
 
+  // ---- two-step verification (mirrors the real API; codes are always shown because the demo has no email/SMS provider) ----
+  const challenges = {}, RESEND = 10;
+  const rnd = () => String(Math.floor(Math.random() * 1e6)).padStart(6, "0");
+  const mask = (ch, d) => ch === "sms" ? d.slice(0, 3) + "•".repeat(Math.max(3, d.length - 6)) + d.slice(-3) : d[0] + "***@" + d.split("@")[1];
+  const normPhone = (raw) => { if (!raw) return null; let s = raw.replace(/[\s().-]/g, ""); if (s.startsWith("00")) s = "+" + s.slice(2);
+    if (!s.startsWith("+")) { if (!/^\d+$/.test(s)) return null; s = "+91" + s.replace(/^0/, ""); } return /^\+[1-9]\d{7,14}$/.test(s) ? s : null; };
+  const pub = (u) => ({ id: u.id, name: u.name, email: u.email, phone: u.phone ? mask("sms", u.phone) : null, email_verified: !!u.ev, phone_verified: !!u.pv });
+  const chans = (u, purpose) => ["email", ...(u.phone && (purpose === "signup" || u.pv) ? ["sms"] : [])];
+  const describe = (c, u) => ({ step: "verify", challenge_id: c.id, purpose: c.purpose, channel: c.channel, sent_to: mask(c.channel, c.dest), expires_in: 300, resend_in: RESEND, channels: chans(u, c.purpose), dev_code: c.code });
+  const start = (u, purpose, channel) => { const c = { id: "c" + Math.random().toString(36).slice(2), uid: u.id, purpose, channel, dest: channel === "sms" ? u.phone : u.email, code: rnd(), attempts: 0, resends: 0, sent: Date.now(), done: false };
+    challenges[c.id] = c; return c; };
+  function authApi(path, b) {
+    if (path === "/api/auth/signup") {
+      const email = (b.email || "").toLowerCase().trim(), phone = normPhone(b.phone);
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ detail: "Enter a valid email address." }, 422);
+      if (b.phone && !phone) return json({ detail: "Enter a valid phone number, e.g. +91 98765 43210." }, 422);
+      if (b.channel === "sms" && !phone) return json({ detail: "Add a phone number to receive the code by SMS." }, 422);
+      let u = Object.values(users).find((x) => x.email === email);
+      if (u && (u.ev || u.pv)) return json({ detail: "An account with this email already exists. Please log in." }, 409);
+      if (Object.values(users).some((x) => x.phone && x.phone === phone && x.id !== u?.id && (x.ev || x.pv))) return json({ detail: "That phone number is already registered. Please log in." }, 409);
+      if (!u) u = users[++uid] = { id: uid, email }; Object.assign(u, { name: (b.name || "").trim() || "Customer", phone, pw: b.password, ev: false, pv: false });
+      return json(describe(start(u, "signup", b.channel || "email"), u));
+    }
+    if (path === "/api/auth/login") {
+      const ident = (b.identifier || b.email || "").trim().toLowerCase(), ph = ident.includes("@") ? null : normPhone(ident);
+      const u = Object.values(users).find((x) => (ident.includes("@") ? x.email === ident : ph && x.phone === ph && x.pv));
+      if (!u || u.pw !== b.password) return json({ detail: "Invalid email/phone or password" }, 401);
+      const ok = chans(u, "login"); const ch = ok.includes(b.channel) ? b.channel : (u.pv && !u.ev && ok.includes("sms") ? "sms" : "email");
+      return json(describe(start(u, "login", ch), u));
+    }
+    if (path === "/api/auth/verify") {
+      const c = challenges[b.challenge_id]; if (!c || c.done) return json({ detail: "This verification has ended. Please start again." }, 400);
+      if (c.attempts >= 5) { c.done = true; return json({ detail: "Too many incorrect attempts. Please start again." }, 429); }
+      c.attempts++;
+      if (String(b.code).trim() !== c.code) { const left = 5 - c.attempts; if (left <= 0) c.done = true;
+        return json({ detail: left > 0 ? `Incorrect code. ${left} attempt${left === 1 ? "" : "s"} left.` : "Too many incorrect attempts. Please start again." }, 400); }
+      c.done = true; const u = users[c.uid]; if (c.channel === "email") u.ev = true; else u.pv = true;
+      return json({ token: KEY + u.id, user: pub(u) });
+    }
+    if (path === "/api/auth/resend") {
+      const c = challenges[b.challenge_id]; if (!c || c.done) return json({ detail: "This verification has ended. Please start again." }, 400);
+      const u = users[c.uid], wait = RESEND - (Date.now() - c.sent) / 1000;
+      if (wait > 0) return json({ detail: `Please wait ${Math.ceil(wait)}s before requesting another code.` }, 429);
+      if (c.resends >= 3) return json({ detail: "You've requested too many codes. Please start again." }, 429);
+      if (b.channel && b.channel !== c.channel) { if (!chans(u, c.purpose).includes(b.channel)) return json({ detail: "That way of receiving a code isn't available for this account." }, 400); c.channel = b.channel; c.dest = b.channel === "sms" ? u.phone : u.email; }
+      c.code = rnd(); c.resends++; c.attempts = 0; c.sent = Date.now(); return json(describe(c, u));
+    }
+    return json({ detail: "Not found" }, 404);
+  }
+
   const realFetch = window.fetch.bind(window);
   window.fetch = async (url, opts = {}) => {
     const u = new URL(url, location.href), p = u.pathname, body = opts.body ? JSON.parse(opts.body) : null;
@@ -46,13 +96,9 @@
     if (m) { const id = decodeURIComponent(m[1]), r = DATA.restaurants.find((x) => x.place_id === id);
       return r ? json({ restaurant: r, items: DATA.menus[id] }) : json({ detail: "Unknown restaurant" }, 404); }
     if (path === "/api/geocode") return json({ address: u.searchParams.get("address"), lat: 16.5062, lng: 80.6480, demo: true });
-    if (path === "/api/auth/signup" || path === "/api/auth/login") {
-      const email = (body.email || "").toLowerCase(); let usr = Object.values(users).find((x) => x.email === email);
-      if (path.endsWith("signup")) { if (usr) return json({ detail: "Email already registered" }, 409); usr = users[++uid] = { id: uid, email, name: body.name, pw: body.password }; }
-      else if (!usr || usr.pw !== body.password) return json({ detail: "Invalid email or password" }, 401);
-      return json({ token: KEY + usr.id, user: { id: usr.id, name: usr.name, email: usr.email } }); }
+    if (path.startsWith("/api/auth/")) return authApi(path, body);
     const usr = userFrom(opts);
-    if (path === "/api/me") return usr ? json({ id: usr.id, name: usr.name, email: usr.email }) : json({ detail: "Not authenticated" }, 401);
+    if (path === "/api/me") return usr ? json(pub(usr)) : json({ detail: "Not authenticated" }, 401);
     if (!usr) return json({ detail: "Not authenticated" }, 401);
     if (path === "/api/orders" && opts.method === "POST") {
       const r = DATA.restaurants.find((x) => x.place_id === body.place_id), cat = Object.fromEntries(DATA.menus[body.place_id].map((i) => [i.id, i]));

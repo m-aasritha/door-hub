@@ -35,6 +35,26 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     name: Mapped[str] = mapped_column(String(120))
     password_hash: Mapped[str] = mapped_column(String(255))
+    phone: Mapped[str | None] = mapped_column(String(20), unique=True, index=True, nullable=True)  # E.164, e.g. +919876543210
+    email_verified: Mapped[bool] = mapped_column(default=False)
+    phone_verified: Mapped[bool] = mapped_column(default=False)
+
+
+class AuthChallenge(Base):
+    """One pending one-time-code check (sign-up or login). Only a keyed hash of the code is stored."""
+    __tablename__ = "auth_challenges"
+    id: Mapped[str] = mapped_column(String(48), primary_key=True)  # random, unguessable
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    purpose: Mapped[str] = mapped_column(String(16))   # signup | login
+    channel: Mapped[str] = mapped_column(String(8))    # email | sms
+    destination: Mapped[str] = mapped_column(String(255), index=True)
+    code_hash: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime]
+    attempts: Mapped[int] = mapped_column(default=0)
+    resends: Mapped[int] = mapped_column(default=0)
+    last_sent_at: Mapped[datetime] = mapped_column(default=_now)
+    consumed: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
 
 
 class Order(Base):
@@ -68,5 +88,25 @@ class Order(Base):
         }
 
 
+def _migrate() -> None:
+    """Tiny forward-only migration: add the 2FA columns to a `users` table created by an older version, so existing
+    databases keep working (existing users get email_verified=false and verify by code at their next login)."""
+    from sqlalchemy import inspect, text
+    insp = inspect(engine)
+    if "users" not in insp.get_table_names():
+        return
+    have = {c["name"] for c in insp.get_columns("users")}
+    false = "FALSE" if engine.dialect.name == "postgresql" else "0"
+    with engine.begin() as cx:
+        if "phone" not in have:
+            cx.execute(text("ALTER TABLE users ADD COLUMN phone VARCHAR(20)"))
+        if "email_verified" not in have:
+            cx.execute(text(f"ALTER TABLE users ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT {false}"))
+        if "phone_verified" not in have:
+            cx.execute(text(f"ALTER TABLE users ADD COLUMN phone_verified BOOLEAN NOT NULL DEFAULT {false}"))
+        cx.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_phone ON users (phone)"))
+
+
 def init_db() -> None:
     Base.metadata.create_all(engine)
+    _migrate()
